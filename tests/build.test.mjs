@@ -54,10 +54,12 @@ test('source change during compilation removes build output', () => {
 test('clean completed build publishes its source revision', () => {
   const { root, bin, env } = fixture();
   try {
-    writeFileSync(join(bin, 'npm'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    mkdirSync(join(root, 'public'));
+    writeFileSync(join(root, 'public', 'stale.txt'), 'untracked input');
+    writeFileSync(join(bin, 'npm'), '#!/bin/sh\nmkdir public\nprintf "module" > public/transit.wasm\nprintf "runtime" > public/wasm_exec.js\n', { mode: 0o700 });
     writeFileSync(join(bin, 'python3.14'), '#!/bin/sh\nprintf "3.14.6 1.2.12\\n"\n', { mode: 0o700 });
     mkdirSync(join(root, 'node_modules', '.bin'), { recursive: true });
-    writeFileSync(join(root, 'node_modules', '.bin', 'vite'), '#!/bin/sh\nmkdir dist\nprintf "built" > dist/index.html\n', { mode: 0o700 });
+    writeFileSync(join(root, 'node_modules', '.bin', 'vite'), '#!/bin/sh\nmkdir dist\ncp -R public/. dist/\nprintf "built" > dist/index.html\n', { mode: 0o700 });
     writeFileSync(join(root, 'package-lock.json'), '{}');
     const result = spawnSync(process.execPath, [build], { cwd: root, env, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
@@ -65,6 +67,9 @@ test('clean completed build publishes its source revision', () => {
     assert.equal(source.sourceRevision, '0'.repeat(40));
     assert.equal(source.validated, true);
     assert.equal(readFileSync(join(root, 'dist', 'index.html'), 'utf8'), 'built');
+    assert.equal(readFileSync(join(root, 'dist', 'transit.wasm'), 'utf8'), 'module');
+    assert.equal(readFileSync(join(root, 'dist', 'wasm_exec.js'), 'utf8'), 'runtime');
+    assert.equal(existsSync(join(root, 'dist', 'stale.txt')), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

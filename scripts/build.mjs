@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 rmSync('dist', { recursive: true, force: true });
-rmSync('public/source.json', { force: true });
+rmSync('public', { recursive: true, force: true });
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 if (!/^[0-9a-f]{40}$/.test(revision) || (process.env.RIVET_SOURCE_REVISION && process.env.RIVET_SOURCE_REVISION !== revision)) throw new Error('Invalid source revision');
 function requireCleanSource() {
