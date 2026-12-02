@@ -88,6 +88,12 @@ EVIDENCE acceptance-test: tests/test_deploy.py
 - **THEN** it exits nonzero, cleans candidate staging, leaves current unchanged and creates no verification record for the candidate
 EVIDENCE acceptance-test: tests/test_deploy.py
 
+#### Scenario: Unsafe SSH staging is refused before transport writes
+- **GIVEN** a marked release root whose existing .staging is a symlink outside that root or allows group or other access
+- **WHEN** SSH activation receives a digest-correct artifact
+- **THEN** it exits nonzero before creating transport directories or writing helpers or artifact bytes, preserves outside files and leaves current unchanged
+EVIDENCE acceptance-test: tests/test_remote.py
+
 #### Scenario: Exact finite limits differ from over-limit input
 - **GIVEN** archives at and one unit above compressed 32 MiB, decompressed 128 MiB, per-file 16 MiB, total payload 64 MiB, 2048 members, 240-byte names or 12-component paths
 - **WHEN** the admission routine reads each input

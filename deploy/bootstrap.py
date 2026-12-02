@@ -65,7 +65,13 @@ def main():
         marker.write_text(environment + "\n")
         marker.chmod(0o400)
     staging = root / ".staging"
+    if staging.is_symlink():
+        raise ValueError("symlink release directory")
     staging.mkdir(mode=0o700, exist_ok=True)
+    if not staging.is_dir():
+        raise ValueError("invalid release directory")
+    if staging.stat().st_uid != os.geteuid() or staging.stat().st_mode & 0o077:
+        raise ValueError("release directory is not private")
     stage = Path(tempfile.mkdtemp(dir=staging, prefix="transport-"))
     try:
         package = stage / "deploy"

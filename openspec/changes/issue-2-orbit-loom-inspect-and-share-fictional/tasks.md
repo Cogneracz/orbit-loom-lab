@@ -41,6 +41,12 @@ All tasks are planned automated work and remain unchecked at proposal handoff. N
 
 - [x] [REQ-005, REQ-011, REQ-013, REQ-021] 6.3 Reconcile the analytic evidence and per-requirement ledger after task 1.4, run the focused geometry/Wasm/browser checks, TypeScript check, build and strict specification/coverage validation. Retain the clean starting revision's reproduction result with its exact source pin and explicitly keep final immutable revision reproduction, native Temper and protected delivery receipts pending for their owning phases. Do not reuse the prior native PASS for a new revision or perform real deployment.
 
+## 7. Release-boundary review corrections
+
+- [x] [REQ-016, REQ-020] 7.1 Validate the destination `.staging` directory as owned, private and not a symlink before creating transport directories or writing helpers/artifacts. Exercise the SSH process double against an outside-pointing staging symlink and unsafe staging permissions; prove refusal before any outside write and preserve normal remote activation.
+- [x] [REQ-019] 7.2 Exercise the rollback entry path for missing, unverified, foreign and modified retained targets. Verify failed local and SSH rollback HTTP proof restores and reverifies the previously current release, returns failure with no healthy result and leaves no pending remote operation.
+- [x] [REQ-016, REQ-019, REQ-020] 7.3 Run the affected deployment and archive tests, inspect the cumulative change and update the per-REQ evidence. Preserve the final immutable source reproduction, native Temper and protected delivery receipts as mandatory later-phase outcomes.
+
 ## Native delivery evidence
 
 For clean implementation revision `b17b79098fe72256fbdc117d74d23405cc97fd33`, `npm run reproduce` produced the same full archive SHA-256 twice: `124d3d3458748a30a967d6815e52008d306981a29ec27928a2db51a98d3969c6`. Focused state (3), race-enabled Go geometry, compiled-Wasm (1), Chromium browser (10), Python release/toolchain (28), TypeScript lint, build, strict OpenSpec validate and strict CogneraSpec coverage passed. Coverage declared and referenced all 21 requirements with no missing evidence. The browser cases exercised real Wasm, keyboard/touch, non-root hosting, 360px layout and reduced motion. The test server stopped. The installed Rivet v1 strict schema accepted both QA and staging profiles. Forge owns the repository-wide npm/Go validation commands, which were not run in APPLY.

@@ -36,6 +36,7 @@ class SiteHandler(BaseHTTPRequestHandler):
             return
         current_digest = self.site_root.joinpath("current").readlink().parts[1]
         name = path.removeprefix("/exhibit/orbit/")
+        self.requests.append((current_digest, name))
         if current_digest == self.bad_digest and name == self.redirect_file:
             self.send_response(302)
             self.send_header("Location", path)
@@ -69,7 +70,7 @@ class DeployTests(unittest.TestCase):
         self.cache.mkdir()
         self.home = self.base / "home"
         self.home.mkdir()
-        handler = type("FixtureHandler", (SiteHandler,), {"site_root": self.root})
+        handler = type("FixtureHandler", (SiteHandler,), {"site_root": self.root, "requests": []})
         self.handler = handler
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -105,6 +106,15 @@ class DeployTests(unittest.TestCase):
         }
         return environ, digest
 
+    def verified_pair(self):
+        first_env, _ = self.identity("a" * 40)
+        first = load_context(first_env)
+        run("activate", first, load_settings(first, first_env))
+        second_env, second_digest = self.identity("b" * 40)
+        second = load_context(second_env)
+        run("activate", second, load_settings(second, second_env))
+        return first_env, second_digest
+
     # Covers REQ-014, REQ-015, REQ-017, REQ-018, REQ-019.
     def test_qa_contract_and_verified_A_B_A_rollback(self):
         contract = json.loads(Path("deploy/rivet.json").read_text())
@@ -130,6 +140,79 @@ class DeployTests(unittest.TestCase):
         self.assertEqual((self.root / "current").readlink().as_posix(), f"releases/{second_digest}/site")
         self.assertTrue(run("rollback", first, settings)["healthy"])
         self.assertEqual((self.root / "current").readlink().as_posix(), f"releases/{first_digest}/site")
+
+    # Covers REQ-019: rollback never rebuilds or extracts a missing retained target.
+    def test_rollback_refuses_missing_target(self):
+        first_env, current = self.verified_pair()
+        target = load_context({**first_env, "RIVET_ARTIFACT_DIGEST": "0" * 64})
+        with self.assertRaisesRegex(ValueError, "not retained"):
+            run("rollback", target, load_settings(target, first_env))
+        self.assertEqual((self.root / "current").readlink().parts[1], current)
+        self.assertFalse((self.root / "releases" / target.digest).exists())
+        self.assertFalse((self.root / ".verified" / (target.digest + ".json")).exists())
+
+    # Covers REQ-019: retained bytes alone do not grant rollback eligibility.
+    def test_rollback_refuses_unverified_target(self):
+        first_env, current = self.verified_pair()
+        target = load_context(first_env)
+        record = self.root / ".verified" / (target.digest + ".json")
+        record.unlink()
+        with self.assertRaisesRegex(ValueError, "not previously verified"):
+            run("rollback", target, load_settings(target, first_env))
+        self.assertEqual((self.root / "current").readlink().parts[1], current)
+        self.assertFalse(record.exists())
+
+    # Covers REQ-019: a foreign retained identity cannot replace the current release.
+    def test_rollback_refuses_foreign_target(self):
+        first_env, current = self.verified_pair()
+        target = load_context(first_env)
+        inventory = self.root / "releases" / target.digest / "inventory.json"
+        foreign = json.loads(inventory.read_text())
+        foreign["identity"]["environmentId"] = "orbit-loom-lab:staging"
+        inventory.chmod(0o600)
+        inventory.write_text(json.dumps(foreign))
+        inventory.chmod(0o400)
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
+            run("rollback", target, load_settings(target, first_env))
+        self.assertEqual((self.root / "current").readlink().parts[1], current)
+
+    # Covers REQ-019: rollback rehashes both the retained archive and site content.
+    def test_rollback_refuses_modified_target(self):
+        first_env, current = self.verified_pair()
+        target = load_context(first_env)
+        directory = self.root / "releases" / target.digest
+        for name, message in (("artifact.tar.gz", "archive changed"), ("site/assets/app.js", "file changed")):
+            with self.subTest(name=name):
+                path = directory / name
+                original = path.read_bytes()
+                path.chmod(0o600)
+                path.write_bytes(b"changed")
+                path.chmod(0o400)
+                try:
+                    with self.assertRaisesRegex(ValueError, message):
+                        run("rollback", target, load_settings(target, first_env))
+                    self.assertEqual((self.root / "current").readlink().parts[1], current)
+                finally:
+                    path.chmod(0o600)
+                    path.write_bytes(original)
+                    path.chmod(0o400)
+
+    # Covers REQ-019: failed rollback emits no healthy result and reverifies its predecessor.
+    def test_failed_rollback_restores_and_reverifies_current(self):
+        first_env, current = self.verified_pair()
+        target = load_context(first_env)
+        self.handler.bad_digest = target.digest
+        self.handler.corrupt_file = "index.html"
+        self.handler.requests.clear()
+        result = subprocess.run(["deploy/rollback.sh"], env={**os.environ, **first_env}, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("release failed:", result.stderr)
+        self.assertEqual((self.root / "current").readlink().parts[1], current)
+        self.assertIn((target.digest, "index.html"), self.handler.requests)
+        self.assertEqual({name for digest, name in self.handler.requests if digest == current},
+                         {"release.json", "index.html", "assets/app.js", "source.json", "wasm_exec.js", "transit.wasm"})
+        self.assertEqual(self.handler.requests.count((current, "release.json")), 2)
 
     # Covers REQ-018: admitted filenames cannot redirect HTTP verification away from the public subpath.
     def test_colon_filename_stays_within_application_url(self):

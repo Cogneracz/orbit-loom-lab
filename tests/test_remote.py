@@ -87,6 +87,79 @@ class RemoteTests(unittest.TestCase):
         self.assertNotEqual(completed.returncode, 0)
         self.assertFalse((self.settings.release_root / "current").exists())
 
+    # Covers REQ-016, REQ-020: observe attempted writes even if failure cleanup removes them.
+    def test_staging_symlink_refuses_before_outside_write(self):
+        root = self.settings.release_root
+        root.mkdir(mode=0o700)
+        (root / ".orbit-loom-root").write_text(self.context.environment_id + "\n")
+        outside = self.fixture.base / "outside"
+        outside.mkdir()
+        (outside / "keep").write_bytes(b"unchanged")
+        (root / ".staging").symlink_to(outside, target_is_directory=True)
+        original_run = subprocess.run
+        results = []
+
+        def local_ssh(command, **kwargs):
+            python_command = shlex.split(command[-1])
+            audit = (
+                "import sys\nfrom pathlib import Path\n"
+                f"outside = Path({str(outside)!r})\n"
+                "def audit(event, args):\n"
+                "    if event == 'os.mkdir' and Path(args[0]).resolve().is_relative_to(outside):\n"
+                "        print('outside-write', file=sys.stderr)\n"
+                "sys.addaudithook(audit)\n"
+            )
+            result = original_run(["python3.12", "-c", audit + python_command[-1]], **kwargs)
+            results.append(result)
+            return result
+
+        with patch("deploy.remote.subprocess.run", side_effect=local_ssh):
+            with self.assertRaisesRegex(ValueError, "remote release"):
+                run_remote("activate", self.context, self.settings)
+        self.assertEqual(len(results), 1)
+        self.assertNotEqual(results[0].returncode, 0)
+        self.assertEqual(results[0].stdout, b"")
+        self.assertNotIn(b"outside-write", results[0].stderr)
+        self.assertEqual(list(outside.iterdir()), [outside / "keep"])
+        self.assertEqual((outside / "keep").read_bytes(), b"unchanged")
+        self.assertFalse((root / "current").is_symlink())
+        self.assertFalse((root / ".pending.json").exists())
+
+    # Covers REQ-016, REQ-020: existing staging must be private before transport writes.
+    def test_staging_with_group_or_other_permissions_refuses(self):
+        root = self.settings.release_root
+        root.mkdir(mode=0o700)
+        (root / ".orbit-loom-root").write_text(self.context.environment_id + "\n")
+        staging = root / ".staging"
+        staging.mkdir(mode=0o700)
+        original_run = subprocess.run
+        results = []
+
+        def local_ssh(command, **kwargs):
+            python_command = shlex.split(command[-1])
+            audit = (
+                "import sys\n"
+                "def audit(event, args):\n"
+                "    if event == 'tempfile.mkdtemp':\n"
+                "        print('transport-write', file=sys.stderr)\n"
+                "sys.addaudithook(audit)\n"
+            )
+            result = original_run(["python3.12", "-c", audit + python_command[-1]], **kwargs)
+            results.append(result)
+            return result
+
+        for mode in (0o750, 0o707):
+            with self.subTest(mode=oct(mode)):
+                staging.chmod(mode)
+                with patch("deploy.remote.subprocess.run", side_effect=local_ssh):
+                    with self.assertRaisesRegex(ValueError, "remote release"):
+                        run_remote("activate", self.context, self.settings)
+                self.assertEqual(results[-1].stdout, b"")
+                self.assertNotIn(b"transport-write", results[-1].stderr)
+                self.assertEqual(list(staging.iterdir()), [])
+                self.assertFalse((root / "current").is_symlink())
+                self.assertFalse((root / ".pending.json").exists())
+
     # Covers REQ-020: remote rollback selects only a previously verified release.
     def test_remote_verified_rollback(self):
         original_run = subprocess.run
@@ -106,6 +179,54 @@ class RemoteTests(unittest.TestCase):
         self.assertTrue(result["healthy"])
         self.assertEqual((self.settings.release_root / "current").readlink().parts[1], self.digest)
         self.assertTrue((self.settings.release_root / ".verified" / (second_digest + ".json")).is_file())
+
+    # Covers REQ-019, REQ-020: destination refusal leaves current and eligibility unchanged.
+    def test_remote_rollback_refuses_unverified_target(self):
+        first_env, current = self.fixture.verified_pair()
+        target = load_context(first_env)
+        settings = replace(load_settings(target, first_env), ssh_target="enrolled-host")
+        record = settings.release_root / ".verified" / (target.digest + ".json")
+        record.unlink()
+        original_run = subprocess.run
+
+        def local_ssh(command, **kwargs):
+            python_command = shlex.split(command[-1])
+            python_command[0] = "python3.12"
+            return original_run(python_command, **kwargs)
+
+        self.fixture.handler.requests.clear()
+        with patch("deploy.remote.subprocess.run", side_effect=local_ssh):
+            with self.assertRaisesRegex(ValueError, "remote release"):
+                run_remote("rollback", target, settings)
+        self.assertEqual((settings.release_root / "current").readlink().parts[1], current)
+        self.assertFalse(record.exists())
+        self.assertFalse((settings.release_root / ".pending.json").exists())
+        self.assertEqual(self.fixture.handler.requests, [])
+
+    # Covers REQ-019, REQ-020: rollback failure restores and rechecks B from the operator.
+    def test_remote_rollback_http_failure_restores_and_reverifies_current(self):
+        first_env, current = self.fixture.verified_pair()
+        target = load_context(first_env)
+        settings = replace(load_settings(target, first_env), ssh_target="enrolled-host")
+        original_run = subprocess.run
+
+        def local_ssh(command, **kwargs):
+            python_command = shlex.split(command[-1])
+            python_command[0] = "python3.12"
+            return original_run(python_command, **kwargs)
+
+        self.fixture.handler.bad_digest = target.digest
+        self.fixture.handler.corrupt_file = "index.html"
+        self.fixture.handler.requests.clear()
+        with patch("deploy.remote.subprocess.run", side_effect=local_ssh):
+            with self.assertRaisesRegex(ValueError, "HTTP response"):
+                run_remote("rollback", target, settings)
+        self.assertEqual((settings.release_root / "current").readlink().parts[1], current)
+        self.assertFalse((settings.release_root / ".pending.json").exists())
+        self.assertIn((target.digest, "index.html"), self.fixture.handler.requests)
+        self.assertEqual({name for digest, name in self.fixture.handler.requests if digest == current},
+                         {"release.json", "index.html", "assets/app.js", "source.json", "wasm_exec.js", "transit.wasm"})
+        self.assertEqual(self.fixture.handler.requests.count((current, "release.json")), 2)
 
     # Covers REQ-017, REQ-018, REQ-019, REQ-020: failed operator proof never certifies B.
     def test_operator_http_failure_restores_verified_previous(self):
