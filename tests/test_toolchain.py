@@ -63,6 +63,16 @@ if [ "$1" = '--version' ]; then printf '%s\\n' '{npm_version}'; else printf '%s\
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout.strip(), "run build")
 
+    def test_test_entry_selects_pinned_toolchain(self):
+        scripts = json.loads(Path("package.json").read_text())["scripts"]
+        bad = self.pair("bad", "26.0.0", "11.12.1")
+        good = self.pair("good", "24.18.0", "11.19.0")
+        result = subprocess.run(["/bin/sh", "-c", scripts["test"]],
+                                env={**os.environ, "PATH": f"{bad}:{good}:/bin"},
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "run test:pinned")
+
 
 if __name__ == "__main__":
     unittest.main()
