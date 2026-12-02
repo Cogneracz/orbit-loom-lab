@@ -6,7 +6,7 @@ status: active
 researched_at: 2026-12-02
 issue: 2
 job: oR-Tt47BwN3c
-chosen_approach: Retain the existing Go implementation and active research decision. Compute covered area as area(star intersect P) + area(star intersect Q) - area(star intersect P intersect Q), including foreground planets only. Keep explicit containment and separation handling, circular boundary arcs and stable small-segment evaluation. Add no geometry dependency. Treat the current rational comparisons, 256-bit constructions and subsequent float64 calculations as implementation choices requiring validation, rather than an end-to-end accuracy guarantee. Preserve the retained decision's geometry error budget within the specification's total tolerance.
+chosen_approach: Reuse the existing boundary-arc implementation and retained research decision. Compute covered area as area(star intersect P) plus area(star intersect Q) minus area(star intersect P intersect Q), including foreground planets only. Preserve containment handling, rational overlap predicates, higher-precision intersection construction and stable small-segment evaluation. Add no geometry dependency. Treat numerical accuracy as a verification obligation; the arithmetic choices alone do not establish the required tolerance.
 sources:
   - title: "Gordon and Agol: Analytic Light Curve for Mutual Transits of Two Bodies Across a Limb-darkened Star"
     url: https://arxiv.org/pdf/2207.06024
@@ -18,77 +18,79 @@ sources:
 
 # Boundary arc integration for stellar coverage
 
-Researched by Forge on 2026-12-02 for issue #2 at repository revision `244a8a2aeff6edd3dddee7e501cb3e7caaeb7cce`. Status: active. Reuse this decision instead of researching the topic again; mark it `status: superseded` when its scope no longer applies. Research does not establish implementation, test, acceptance or deployment success.
+Researched by Forge on 2026-12-02 for issue #2 at repository revision `f6e73851e55a57647f61d33a020e138747c77ae0`. Status: active. Reuse this decision instead of researching the topic again; mark it `status: superseded` when its scope no longer applies. Research does not establish implementation, test, acceptance or deployment success.
 
 ## Problem
 
-Compute the stellar area covered by two foreground planets, counting their shared coverage once. The checkout already implements this calculation; the decision is whether to retain its Go boundary-arc implementation rather than introduce another algorithm or dependency.
+Compute the stellar area covered by two foreground planets without double-counting their overlap. The checkout already contains the exhibit and a Go boundary-arc implementation; the README-only description in the job evidence is stale. The decision is whether to reuse that implementation or introduce another geometry solution.
 
 ## Chosen approach
 
-Retain the existing Go implementation and active research decision. Compute covered area as area(star intersect P) + area(star intersect Q) - area(star intersect P intersect Q), including foreground planets only. Keep explicit containment and separation handling, circular boundary arcs and stable small-segment evaluation. Add no geometry dependency. Treat the current rational comparisons, 256-bit constructions and subsequent float64 calculations as implementation choices requiring validation, rather than an end-to-end accuracy guarantee. Preserve the retained decision's geometry error budget within the specification's total tolerance.
+Reuse the existing boundary-arc implementation and retained research decision. Compute covered area as area(star intersect P) plus area(star intersect Q) minus area(star intersect P intersect Q), including foreground planets only. Preserve containment handling, rational overlap predicates, higher-precision intersection construction and stable small-segment evaluation. Add no geometry dependency. Treat numerical accuracy as a verification obligation; the arithmetic choices alone do not establish the required tolerance.
 
 ## Why it fits
 
-Gordon and Agol address two mutually overlapping occultors and derive a boundary-integral solution with a uniform-brightness component, matching this exhibit's coverage model. Reuleaux documents a closely related three-disk boundary construction and provides a relevant library comparison. Official Go guidance supports retaining the existing browser compilation and matching runtime boundary. These sources justify the design strategy; they do not establish this implementation's correctness.
+Gordon and Agol derive boundary integration for exactly two mutually overlapping occultors, including uniform emission, matching this exhibit's coverage problem. Reuleaux documents a closely related three-disk construction and provides a concrete library comparison. Official Go guidance supports the existing compiler/runtime pairing. These sources support retaining the design; they do not prove this repository's implementation or its tests correct.
 
 ## Constraints
 
-- REQ-005 requires uniform-light coverage within 0.001 percentage point, with exactly 100% light for clear scenes.
-- REQ-003 and REQ-009 require deterministic synchronized results computed through actual Go WebAssembly, with explicit computation failure.
-- Observed repository pins are Go 1.26.4, Node 24.18.0, TypeScript 5.9.3, Vite 7.3.8 and Playwright 1.65.2.
-- The admitted geometry includes finite parameter magnitudes up to 1,000,000, positive axes and radii, and periods of at least 0.000001.
+- REQ-005 requires uniform-light union coverage within 0.001 percentage point and exactly 100% light for clear scenes.
+- REQ-003 and REQ-009 require deterministic synchronized results through real Go WebAssembly, with explicit computation failure.
+- Observed pins are Go 1.26.4, Node 24.18.0, TypeScript 5.9.3, Vite 7.3.8 and Playwright 1.65.2.
+- The kernel admits finite parameter magnitudes up to 1,000,000, positive axes and radii, and periods of at least 0.000001.
 - Preserve relative static hosting and an experience requiring no account, tracking, private data or paid service.
-- This investigation permits reads and public research only.
+- This session permits reading and research only.
 
 ## Local reuse
 
-- docs/research/boundary-arc-integration-for-stellar-coverage.md:`chosen_approach` — active dated decision already selects boundary integration and explicit numerical error accounting.
-- wasm/transit.go:Compute — applies foreground classification and stellar-clipped inclusion-exclusion, returning positions, states and light together.
-- wasm/coverage.go:intersectionArea — handles containment, disjointness, boundary events and circular-segment contributions.
-- wasm/coverage.go:positiveOverlap, crossings, arcWithin, segment — retain the existing arithmetic and arc-classification implementation pending numerical verification.
-- wasm/transit.go:validate, DecodeRequest — existing numeric admission, required-field and two-planet validation.
-- wasm/`transit_test`.go:TestUnionFixturesAgainstAnalyticArea, TestTripleDiskCoverageAgainstAnalyticArea, TestLargeDiskThinGap, TestNearlyCoincidentLargeDisksKeepHalfLight — existing analytic and difficult-geometry fixtures.
-- scripts/build-wasm.mjs — pins Go 1.26.4, builds js/wasm and copies runtime support from that compiler installation.
-- src/transit.ts:loadTransit — existing relative-path loader, readiness handshake, response validation and explicit startup failure.
-- tests/wasm.test.ts:real compiled Go bridge computes scenes and survives invalid requests — existing compiled-module coverage and invalid-request recovery.
+- docs/research/boundary-arc-integration-for-stellar-coverage.md:`chosen_approach` — active dated decision already selects the implemented geometry strategy.
+- wasm/transit.go:Compute — classifies foreground crossings and combines stellar-clipped areas through inclusion-exclusion.
+- wasm/coverage.go:intersectionArea — reduces containment and separation cases, selects circular boundary arcs and accumulates their areas.
+- wasm/coverage.go:positiveOverlap, crossings, arcWithin, segment — existing rational comparisons, higher-precision constructions and small-segment evaluation.
+- wasm/transit.go:validate, DecodeRequest — existing numerical admission and required-field validation.
+- wasm/`transit_test`.go:TestUnionFixturesAgainstAnalyticArea, TestTripleDiskCoverageAgainstAnalyticArea — independent analytic fixtures already cover ordinary and genuine three-disk intersections.
+- wasm/`transit_test`.go:TestLargeDiskThinGap, TestNearlyCoincidentLargeDisksKeepHalfLight, TestNearlyCoincidentSmallDisks — existing difficult-geometry regressions.
+- scripts/build-wasm.mjs — pins Go 1.26.4 and copies `wasm_exec`.js from the compiler installation.
+- src/transit.ts:loadTransit — existing relative-path loader, readiness handshake and response validation.
+- tests/wasm.test.ts:real compiled Go bridge computes scenes and survives invalid requests — existing actual-module integration coverage.
 
 ## Trade-offs
 
-- With at most three disks, the number of geometric events is bounded independently of a spatial sampling resolution. Arithmetic cost still depends on precision and representation.
-- Local reuse avoids another dependency and integration layer, but leaves numerical robustness and maintenance with this project.
-- Reuleaux documents Python/NumPy requirements and GPL-3.0 licensing. Its repository did not establish the required stable-release, adoption and recent-maintenance criteria for direct dependency selection.
-- Keeping existing code introduces no additional third-party source or paid service. Copying an alternative implementation would require a separate license assessment.
-- The current omission of planets with radius below 0.0001 has a derived maximum coverage effect below 0.000002 percentage point for two disks; that allowance must remain within the total error budget.
-- Go/Wasm startup size, synchronous interaction latency and representative phone performance remain unmeasured.
+- At most three disks produce a bounded number of geometric events, avoiding a spatial sampling resolution. Multiprecision arithmetic and allocations still require performance measurement.
+- Local reuse avoids another integration layer, but the project retains responsibility for numerical robustness and maintenance.
+- Reuleaux documents Python/NumPy requirements and GPL-3.0 licensing. Its fetched repository does not establish a stable v1 release, significant adoption or recent maintenance sufficient for dependency selection.
+- Retaining the current implementation adds no third-party source or paid service. Copying an alternative implementation would require separate license review.
+- The current omission of radii below 0.0001 has a derived maximum coverage effect below 0.000002 percentage point for two disks. That allowance and final rounding must remain within the total error budget.
+- Rational predicates operate on projected float64 inputs. Subsequent float64 coordinates, angles and area accumulation still need independent accuracy checks.
 
 ## Rejected alternatives
 
-- Adopt Reuleaux directly — Its documented Python/NumPy interface does not fit the existing standard Go browser kernel. Integration and licensing work are unnecessary while a suitable local implementation exists; dependency maturity criteria were not established.
-- Restore fixed spatial-strip sampling — The current implementation already avoids spatial sampling. A fixed grid can miss narrow features, and increasing its resolution alone does not establish accuracy over the admitted geometry domain. Existing thin-gap fixtures specifically exercise that risk.
+- Adopt Reuleaux directly — Its documented Python/NumPy interface does not fit the standard Go browser kernel. Integration, maturity and licensing considerations add work while a suitable local implementation already exists. It remains a useful methodological reference.
+- Replace boundary integration with fixed spatial-strip sampling — A fixed grid can miss narrow features across the admitted geometry domain. Increasing resolution alone does not establish the required error bound, and replacing the existing implementation would introduce unnecessary work.
 
 ## Verification implications
 
-- Retain independent expected-value tests for ordinary crossings, clear scenes, identical disks, containment, disjoint disks, stellar clipping and genuine three-disk intersections.
-- Retain repeatability, planet-order symmetry, finite light in \[0,100\], foreground-only coverage and exact clear-scene light assertions.
-- Exercise internal and external tangency, major arcs, near-coincident circles, vanishing triple intersections and thin gaps at large admitted radii.
-- Strengthen difficult-geometry references with independent high-precision expectations or enclosing bounds. The current thin-gap test supplies only a lower bound, not a two-sided accuracy check.
-- Account for intersection construction, float64 conversion, arc classification, angle subtraction, accumulation, tiny-disk omission and final rounding. Higher precision and output clamping alone do not prove the tolerance.
-- Preserve malformed JSON, missing-field, wrong-arity and invalid-parameter cases followed by a successful valid request.
-- After any geometry change, run the impacted native Go tests, rebuild with the pinned compiler and run tests/wasm.test.ts against the rebuilt module. Use affected browser tests for synchronized output, relative hosting and visible loading failure.
-- Reconcile obsolete strip-sampling descriptions in the OpenSpec tasks and historical research commentary during an authorized documentation update.
+- Retain ordinary crossing, exact clear light, containment, disjointness, identical disks, stellar clipping and genuine triple-intersection fixtures.
+- Retain repeatability, planet-order symmetry, foreground-only coverage, finite bounded light and malformed-request recovery checks.
+- Exercise internal/external tangency, major arcs, near-coincident circles, vanishing triple intersections and thin gaps at large admitted radii.
+- Strengthen TestLargeDiskThinGap with an independent upper bound or expected value: its current assertion establishes only a lower bound, so excessive light could pass.
+- Account for projection, intersection construction, float64 conversion, arc classification, angle subtraction, accumulation, tiny-disk omission and output rounding when assessing tolerance.
+- After authorized geometry changes, run the impacted native Go tests, rebuild with the pinned compiler and run tests/wasm.test.ts against the rebuilt module. Use affected browser tests for synchronized output, relative hosting and explicit module failure.
+- Existing fixture declarations and historical ledger results do not establish a current-session test PASS.
 
 ## Evidence
 
-- Gordon and Agol: Analytic Light Curve for Mutual Transits of Two Bodies Across a Limb-darkened Star — <https://arxiv.org/pdf/2207.06024> — retrieved 2026-12-02 — version arXiv:2207.06024v1, July 2022 — supports: Derives a Green's-theorem boundary treatment for two overlapping occultors, including uniform emission. Supports the geometric strategy, not the numerical accuracy of the repository implementation.
-- Reuleaux maintainer repository — <https://github.com/hippke/reuleaux> — retrieved 2026-12-02 — supports: Documents containment reduction, counterclockwise circular-boundary traversal and thin-segment evaluation for three-disk intersection; identifies Python/NumPy requirements and GPL-3.0 licensing. Maintainer accuracy and performance claims were not reproduced.
-- Go Wiki: WebAssembly — <https://go.dev/wiki/WebAssembly> — retrieved 2026-12-02 — version Unversioned official guidance; distinguishes support-file locations through Go 1.23 — supports: Documents js/wasm compilation, browser runtime imports, Node execution and matching compiler/runtime support versions. This supports retaining the repository's existing build boundary.
+- Gordon and Agol: Analytic Light Curve for Mutual Transits of Two Bodies Across a Limb-darkened Star — <https://arxiv.org/pdf/2207.06024> — retrieved 2026-12-02 — version July 14, 2022 draft — supports: Derives a Green's-theorem boundary treatment for two overlapping occultors and a uniform-emission component, supporting the geometric strategy used here.
+- Reuleaux maintainer repository — <https://github.com/hippke/reuleaux> — retrieved 2026-12-02 — supports: Documents containment reduction, directed circular-boundary traversal and Taylor evaluation for thin segments in three-disk intersections; identifies Python/NumPy requirements and GPL-3.0 licensing.
+- Go Wiki: WebAssembly — <https://go.dev/wiki/WebAssembly> — retrieved 2026-12-02 — version Unversioned official guidance — supports: Documents js/wasm compilation, browser runtime imports, Node execution and matching Go compiler/runtime support versions, supporting the existing build boundary.
 
 ## Limitations
 
-- No files were changed, commands or examples executed, packages installed, work delegated or credentials requested. No test PASS, performance result or release approval was established.
-- Exact Go 1.26.4 package documentation and tagged source retrieval failed. The official general guidance does not establish patch-specific compatibility; pinned-toolchain verification remains necessary.
-- Context7 was not available. Public search and direct full-URL retrieval supplied the supporting evidence.
-- The bounded library search did not establish a vetted drop-in Go alternative; this is not proof that none exists.
-- This decision addresses coverage and its WebAssembly boundary. It does not reassess archive admission, SSH delivery, atomic activation, rollback or native release gates.
-- Research was performed on 2026-12-02. The matching dated record already exists under docs/research/; this read-only session did not update it.
+- No files were changed, commands or examples executed, packages installed, work delegated or credentials requested.
+- Exact Go 1.26.4 package documentation and tagged-source retrieval failed. General official guidance does not establish patch-specific compatibility.
+- Context7 was unavailable; public search and direct full-URL retrieval supplied the supporting documents.
+- The bounded search did not establish a vetted drop-in Go alternative; this does not prove that none exists.
+- Maintainer accuracy and performance claims were not reproduced. Representative phone latency and end-to-end numerical accuracy remain unmeasured.
+- Historical research descriptions of strip sampling and missing triple-intersection fixtures are stale relative to the inspected production code and tests.
+- This focused decision does not reassess release security or establish acceptance, reproducibility or deployment success.
+- Research date: 2026-12-02. The matching dated record already exists under docs/research/boundary-arc-integration-for-stellar-coverage.md; this read-only session did not update it.

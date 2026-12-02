@@ -4,11 +4,38 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 class PinnedNpmTests(unittest.TestCase):
+    def test_junit_discovery_imports_project_packages_from_script_entry(self):
+        script = """
+import runpy
+import sys
+import unittest
+from pathlib import Path
+
+root = Path.cwd().resolve()
+sys.path = [str(root / "scripts"), *(
+    entry for entry in sys.path if entry and Path(entry).resolve() != root
+)]
+unittest.defaultTestLoader.testNamePatterns = [
+    "*test_normalization_and_admission_preserve_source_and_bytes"
+]
+runpy.run_path("scripts/test-pinned.py")["python_suite"]()
+"""
+        with tempfile.TemporaryDirectory() as temporary:
+            result = subprocess.run(
+                [sys.executable, "-c", script],
+                env={**os.environ, "FORGE_TEST_REPORT_DIR": temporary},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((Path(temporary) / "python.xml").is_file())
+
     def test_browser_tests_use_prepared_environment(self):
         scripts = json.loads(Path("package.json").read_text())["scripts"]
         self.assertEqual(scripts["test:browser"], "playwright test")

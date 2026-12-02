@@ -106,6 +106,7 @@ def python_suite():
     if not REPORT_DIR:
         run(["python3.14", "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"])
         return
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     tests = unittest.defaultTestLoader.discover("tests", pattern="test_*.py")
     result = unittest.TextTestRunner(resultclass=XmlResult).run(tests)
     write_report("python", result.cases)
