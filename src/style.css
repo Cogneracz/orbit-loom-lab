@@ -9,15 +9,18 @@ p { line-height: 1.5; }
 .layout { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(280px, 1fr); gap: 24px; align-items: start; margin-top: 32px; }
 .scene-panel, .controls { min-width: 0; border: 1px solid #d5ccc0; background: #fffdf8; border-radius: 20px; padding: 20px; }
 #scene { width: 100%; height: auto; display: block; background: #1c3041; border-radius: 12px; }
-.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.legend { display: grid; grid-template-columns: 22px minmax(0, 1fr) 22px minmax(0, 1fr); align-items: center; gap: 10px; }
 .swatch { display: inline-block; flex: none; width: 22px; height: 22px; border: 2px solid #202833; border-radius: 50%; }
 .swatch.stripes { background: repeating-linear-gradient(45deg, #ca8b5a 0 5px, #342d37 5px 8px); }
 .swatch.dots { background: radial-gradient(#263942 25%, #7ac6bc 28%); background-size: 8px 8px; }
 label { display: block; font-weight: 700; margin: 18px 0 7px; }
 input, select, button { font: inherit; max-width: 100%; }
 input[type=range], select { width: 100%; }
+input[type=range] { min-height: 44px; margin: 0; }
 input[type=number], select, button { min-height: 44px; border: 1px solid #6f7474; border-radius: 8px; padding: 8px 12px; background: white; color: inherit; }
 button { cursor: pointer; background: #213f4f; color: white; border-color: #213f4f; }
+button:not(:disabled):hover { background: #1c3041; }
+button:not(:disabled):active { background: #202833; }
 button:disabled { cursor: wait; opacity: .6; }
 .entry-row, .comparisons { display: flex; flex-wrap: wrap; gap: 10px; }
 .entry-row input { flex: 1 1 110px; min-width: 0; }
