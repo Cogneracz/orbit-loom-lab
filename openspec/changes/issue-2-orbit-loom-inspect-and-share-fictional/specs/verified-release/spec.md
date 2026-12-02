@@ -210,4 +210,3 @@ EVIDENCE acceptance-test: tests/app.test.ts; .temper/release-criteria.json
 - **WHEN** the managed runner boots backend command with its injected PORT
 - **THEN** the real foreground static HTTP server serves the bundled non-root route and JS/Wasm MIME types, readiness succeeds and teardown stops only that process with frontend/database disabled
 EVIDENCE acceptance-test: tests/app.test.ts; .temper/target.yaml
-
