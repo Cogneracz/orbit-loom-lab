@@ -20,7 +20,7 @@
     "test:browser": "playwright test",
     "test:deploy": "python3.14 -m unittest discover -s tests -p 'test_*.py'",
     "test": "sh scripts/pinned-npm.sh run test:pinned",
-    "test:pinned": "npm run test:state && npm run test:build && npm run test:serve && go test ./wasm && npm run build:preview && npm run test:wasm && npm run test:browser && npm run test:deploy",
+    "test:pinned": "python3.14 scripts/test-pinned.py",
     "package": "python3.14 scripts/package.py",
     "reproduce": "node scripts/reproduce.mjs",
     "serve": "node scripts/serve.mjs"

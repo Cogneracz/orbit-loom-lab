@@ -5,5 +5,10 @@ export default defineConfig({
   testMatch: 'app.test.ts',
   use: { baseURL: 'http://127.0.0.1:4173' },
   webServer: { command: 'node scripts/serve.mjs', url: 'http://127.0.0.1:4173/healthz', reuseExistingServer: false },
-  reporter: 'list'
+  reporter: process.env.FORGE_TEST_REPORT_DIR
+    ? [['list'], ['junit', { outputFile: `${process.env.FORGE_TEST_REPORT_DIR}/browser.xml` }]]
+    : 'list',
+  workers: process.env.FORGE_TEST_WORKERS
+    ? Number(process.env.FORGE_TEST_WORKERS)
+    : undefined
 });
