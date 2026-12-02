@@ -93,39 +93,20 @@ func Compute(request Request) (Scene, error) {
 	if !anyCrossing {
 		return scene, nil
 	}
-	const samples = 65536
-	const step = 2.0 / samples
-	area := 0.0
-	for i := 0; i < samples; i++ {
-		x := -1 + (float64(i)+0.5)*step
-		starY := math.Sqrt(1 - x*x)
-		var low, high [2]float64
-		var present [2]bool
-		for j, planet := range scene.Planets {
-			if planet.State != "crossing" {
-				continue
-			}
-			dx := x - planet.X
-			radial := planet.Radius*planet.Radius - dx*dx
-			if radial <= 0 {
-				continue
-			}
-			half := math.Sqrt(radial)
-			low[j] = math.Max(-starY, planet.Y-half)
-			high[j] = math.Min(starY, planet.Y+half)
-			present[j] = high[j] > low[j]
+	star := disk{radius: 1}
+	covered := 0.0
+	var foreground []disk
+	for _, planet := range scene.Planets {
+		if planet.State == "crossing" && planet.Radius >= 0.0001 {
+			foreground = append(foreground, disk{x: planet.X, y: planet.Y, radius: planet.Radius})
 		}
-		length := 0.0
-		for j := range present {
-			if present[j] {
-				length += high[j] - low[j]
-			}
-		}
-		if present[0] && present[1] {
-			length -= math.Max(0, math.Min(high[0], high[1])-math.Max(low[0], low[1]))
-		}
-		area += length
 	}
-	scene.Light = math.Round(math.Max(0, math.Min(100, 100*(1-area*step/math.Pi)))*1_000_000) / 1_000_000
+	for _, planet := range foreground {
+		covered += intersectionArea([]disk{star, planet})
+	}
+	if len(foreground) == 2 {
+		covered -= intersectionArea([]disk{star, foreground[0], foreground[1]})
+	}
+	scene.Light = math.Round(math.Max(0, math.Min(100, 100*(1-covered/math.Pi)))*1_000_000) / 1_000_000
 	return scene, nil
 }

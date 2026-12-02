@@ -9,7 +9,7 @@ import struct
 import subprocess
 import tempfile
 
-from deploy.archive import MAX_COMPRESSED, inspect_extract, sha256_file
+from deploy.archive import copy_verified_cache, inspect_extract
 from deploy.context import Context
 from deploy.http_verify import verify_http
 
@@ -55,15 +55,14 @@ def run_remote(action, context, settings):
     if not settings.ssh_target or not ALIAS.fullmatch(settings.ssh_target) or len(settings.ssh_target) > 128:
         raise ValueError("unsafe SSH alias")
     cache = settings.artifact_cache / (context.digest + ".tar.gz")
-    if cache.is_symlink() or cache.stat().st_size > MAX_COMPRESSED or sha256_file(cache) != context.digest:
-        raise ValueError("local artifact digest mismatch")
     source = Path(__file__).parent
     modules = {name: (source / name).read_bytes() for name in MODULES}
-    artifact = cache.read_bytes()
     bootstrap = (source / "bootstrap.py").read_text()
     with tempfile.TemporaryDirectory() as temporary:
         local = Path(temporary)
-        inventory = inspect_extract(cache, context.digest, context.source_revision, local / "site")
+        verified = copy_verified_cache(cache, local / "artifact.tar.gz", context.digest)
+        artifact = verified.read_bytes()
+        inventory = inspect_extract(verified, context.digest, context.source_revision, local / "site")
         (local / "site" / "release.json").write_text(json.dumps(context.identity, sort_keys=True, separators=(",", ":")) + "\n")
         prepared = _invoke("prepare-" + action, context, settings, modules, artifact, bootstrap)
         previous = prepared["previous"]

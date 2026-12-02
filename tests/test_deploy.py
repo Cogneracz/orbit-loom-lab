@@ -5,8 +5,8 @@ import json
 import mimetypes
 import os
 from pathlib import Path
-import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -24,19 +24,27 @@ class SiteHandler(BaseHTTPRequestHandler):
     corrupt_file = None
     wrong_mime = None
     redirect_file = None
+    missing_entry_digest = None
+    stale_entry_digest = None
 
     def do_GET(self):
         path = unquote(self.path.split("?", 1)[0])
         if not path.startswith("/exhibit/orbit/"):
             self.send_error(404)
             return
-        file = self.site_root / "current" / path.removeprefix("/exhibit/orbit/")
+        requested = path.removeprefix("/exhibit/orbit/")
+        name = requested or "index.html"
+        current_digest = self.site_root.joinpath("current").readlink().parts[1]
+        if not requested and current_digest == self.missing_entry_digest:
+            self.send_error(404)
+            return
+        file = self.site_root / "current" / name
         if not file.is_file():
             self.send_error(404)
             return
-        current_digest = self.site_root.joinpath("current").readlink().parts[1]
-        name = path.removeprefix("/exhibit/orbit/")
-        self.requests.append((current_digest, name))
+        self.requests.append((current_digest, requested))
+        if not requested:
+            self.entry_urls.append(self.path)
         if current_digest == self.bad_digest and name == self.redirect_file:
             self.send_response(302)
             self.send_header("Location", path)
@@ -45,6 +53,8 @@ class SiteHandler(BaseHTTPRequestHandler):
         data = file.read_bytes()
         if current_digest == self.bad_digest and name == self.corrupt_file:
             data += b"changed"
+        if not requested and current_digest == self.stale_entry_digest:
+            data = b"stale entry"
         mime = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
         if file.suffix == ".js":
             mime = "text/javascript"
@@ -70,7 +80,7 @@ class DeployTests(unittest.TestCase):
         self.cache.mkdir()
         self.home = self.base / "home"
         self.home.mkdir()
-        handler = type("FixtureHandler", (SiteHandler,), {"site_root": self.root, "requests": []})
+        handler = type("FixtureHandler", (SiteHandler,), {"site_root": self.root, "requests": [], "entry_urls": []})
         self.handler = handler
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -133,6 +143,7 @@ class DeployTests(unittest.TestCase):
         first = load_context(first_env)
         settings = load_settings(first, first_env)
         self.assertTrue(run("activate", first, settings)["healthy"])
+        self.assertIn("/exhibit/orbit/", self.handler.entry_urls)
         self.assertEqual(run("verify", first, settings)["artifact"]["digest"], "sha256:" + first_digest)
         second_env, second_digest = self.identity("b" * 40)
         second = load_context(second_env)
@@ -211,7 +222,7 @@ class DeployTests(unittest.TestCase):
         self.assertEqual((self.root / "current").readlink().parts[1], current)
         self.assertIn((target.digest, "index.html"), self.handler.requests)
         self.assertEqual({name for digest, name in self.handler.requests if digest == current},
-                         {"release.json", "index.html", "assets/app.js", "source.json", "wasm_exec.js", "transit.wasm"})
+                         {"release.json", "", "index.html", "assets/app.js", "source.json", "wasm_exec.js", "transit.wasm"})
         self.assertEqual(self.handler.requests.count((current, "release.json")), 2)
 
     # Covers REQ-018: admitted filenames cannot redirect HTTP verification away from the public subpath.
@@ -318,7 +329,7 @@ class DeployTests(unittest.TestCase):
         bin_directory.mkdir()
         (bin_directory / "python3").write_text("#!/bin/sh\nexit 1\n")
         (bin_directory / "python3").chmod(0o700)
-        (bin_directory / "python3.12").symlink_to(shutil.which("python3.12"))
+        (bin_directory / "python3.12").symlink_to(sys.executable)
         environment = {**os.environ, **environ, "PATH": f"{bin_directory}:/usr/bin:/bin"}
         for action in ("activate", "verify", "rollback"):
             result = subprocess.run([f"deploy/{action}.sh"], env=environment, capture_output=True, text=True, check=True)
@@ -361,6 +372,107 @@ class DeployTests(unittest.TestCase):
         with self.assertRaises(Exception):
             run("verify", context, replace(settings, public_url="http://127.0.0.1:1/exhibit/orbit/"))
         self.assertEqual((self.root / "current").readlink().parts[1], digest)
+
+    def test_missing_entry_refuses_activation_and_restores_verified_release(self):
+        first_env, first_digest = self.identity("a" * 40)
+        first = load_context(first_env)
+        run("activate", first, load_settings(first, first_env))
+        second_env, second_digest = self.identity("b" * 40)
+        second = load_context(second_env)
+        self.handler.missing_entry_digest = second_digest
+        with self.assertRaisesRegex(ValueError, "HTTP status"):
+            run("activate", second, load_settings(second, second_env))
+        self.assertEqual((self.root / "current").readlink().parts[1], first_digest)
+        self.assertFalse((self.root / ".verified" / (second_digest + ".json")).exists())
+
+    def test_stale_entry_refuses_live_verification(self):
+        environ, digest = self.identity("a" * 40)
+        context = load_context(environ)
+        settings = load_settings(context, environ)
+        run("activate", context, settings)
+        self.handler.stale_entry_digest = digest
+        with self.assertRaisesRegex(ValueError, "served entry"):
+            run("verify", context, settings)
+
+    def test_configured_entry_without_slash_is_checked_exactly(self):
+        environ, _ = self.identity("a" * 40)
+        context = load_context(environ)
+        settings = load_settings(context, environ)
+        run("activate", context, settings)
+        from dataclasses import replace
+        with self.assertRaisesRegex(ValueError, "HTTP status"):
+            run("verify", context, replace(settings, public_url=self.url.rstrip("/")))
+
+    def test_post_selection_read_failure_restores_verified_release(self):
+        first_env, first_digest = self.identity("a" * 40)
+        first = load_context(first_env)
+        run("activate", first, load_settings(first, first_env))
+        second_env, second_digest = self.identity("b" * 40)
+        second = load_context(second_env)
+        from deploy import release
+        original = release._retained
+
+        def fail_selected(root, context, *args, **kwargs):
+            if context.digest == second_digest and release._pointer(root) == second_digest:
+                raise OSError("retained read failed")
+            return original(root, context, *args, **kwargs)
+
+        with patch("deploy.release._retained", side_effect=fail_selected):
+            with self.assertRaisesRegex(OSError, "retained read failed"):
+                run("activate", second, load_settings(second, second_env))
+        self.assertEqual((self.root / "current").readlink().parts[1], first_digest)
+        self.assertFalse((self.root / ".verified" / (second_digest + ".json")).exists())
+
+    def test_failed_verified_record_write_allows_retry(self):
+        environ, digest = self.identity("a" * 40)
+        context = load_context(environ)
+        settings = load_settings(context, environ)
+        from deploy import release
+        original = release.json.dump
+
+        def fail_verified(value, output, *args, **kwargs):
+            if "files" in value and "directories" in value:
+                output.write("{")
+                raise OSError("record write failed")
+            return original(value, output, *args, **kwargs)
+
+        with patch("deploy.release.json.dump", side_effect=fail_verified):
+            with self.assertRaisesRegex(OSError, "record write failed"):
+                run("activate", context, settings)
+        self.assertFalse((self.root / ".verified" / (digest + ".json")).exists())
+        self.assertEqual(list((self.root / ".verified").iterdir()), [])
+        self.assertTrue(run("activate", context, settings)["healthy"])
+
+    def test_fifo_cache_entry_refuses_before_activation(self):
+        environ, digest = self.identity("a" * 40)
+        entry = self.cache / (digest + ".tar.gz")
+        entry.unlink()
+        os.mkfifo(entry)
+        context = load_context(environ)
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            run("activate", context, load_settings(context, environ))
+        self.assertFalse((self.root / "current").exists())
+
+    def test_remote_prepare_read_failure_keeps_verified_current(self):
+        first_env, first_digest = self.identity("a" * 40)
+        first = load_context(first_env)
+        run("activate", first, load_settings(first, first_env))
+        second_env, second_digest = self.identity("b" * 40)
+        second = load_context(second_env)
+        prior_archive = self.root / "releases" / first_digest / "artifact.tar.gz"
+        original = Path.read_bytes
+
+        def fail_prior(path):
+            if path == prior_archive:
+                raise OSError("prior read failed")
+            return original(path)
+
+        with patch.object(Path, "read_bytes", fail_prior):
+            with self.assertRaisesRegex(OSError, "prior read failed"):
+                run("prepare-activate", second, load_settings(second, second_env))
+        self.assertEqual((self.root / "current").readlink().parts[1], first_digest)
+        self.assertFalse((self.root / ".pending.json").exists())
+        self.assertFalse((self.root / ".verified" / (second_digest + ".json")).exists())
 
 
 if __name__ == "__main__":

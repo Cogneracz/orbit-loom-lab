@@ -2,10 +2,12 @@
 
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
 import shlex
 import struct
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -37,7 +39,7 @@ class RemoteTests(unittest.TestCase):
             encoded = json.dumps(header, separators=(",", ":")).encode()
             kwargs["input"] = struct.pack(">I", len(encoded)) + encoded + frame[4 + length:]
             python_command = shlex.split(command[-1])
-            python_command[0] = "python3.12"
+            python_command[0] = sys.executable
             return original_run(python_command, **kwargs)
 
         with patch("deploy.remote.subprocess.run", side_effect=local_ssh):
@@ -66,7 +68,7 @@ class RemoteTests(unittest.TestCase):
     # Covers REQ-020.
     def test_destination_rejects_truncated_frame(self):
         bootstrap = Path("deploy/bootstrap.py").read_text()
-        completed = subprocess.run(["python3.12", "-c", bootstrap], input=b"\x00\x00\x00\x01", capture_output=True)
+        completed = subprocess.run([sys.executable, "-c", bootstrap], input=b"\x00\x00\x00\x01", capture_output=True)
         self.assertNotEqual(completed.returncode, 0)
         self.assertFalse((self.settings.release_root / "current").exists())
 
@@ -83,7 +85,7 @@ class RemoteTests(unittest.TestCase):
                 run_remote("activate", self.context, self.settings)
         frame = frames[0][:-1] + bytes([frames[0][-1] ^ 1])
         bootstrap = Path("deploy/bootstrap.py").read_text()
-        completed = subprocess.run(["python3.12", "-c", bootstrap], input=frame, capture_output=True)
+        completed = subprocess.run([sys.executable, "-c", bootstrap], input=frame, capture_output=True)
         self.assertNotEqual(completed.returncode, 0)
         self.assertFalse((self.settings.release_root / "current").exists())
 
@@ -109,7 +111,7 @@ class RemoteTests(unittest.TestCase):
                 "        print('outside-write', file=sys.stderr)\n"
                 "sys.addaudithook(audit)\n"
             )
-            result = original_run(["python3.12", "-c", audit + python_command[-1]], **kwargs)
+            result = original_run([sys.executable, "-c", audit + python_command[-1]], **kwargs)
             results.append(result)
             return result
 
@@ -144,7 +146,7 @@ class RemoteTests(unittest.TestCase):
                 "        print('transport-write', file=sys.stderr)\n"
                 "sys.addaudithook(audit)\n"
             )
-            result = original_run(["python3.12", "-c", audit + python_command[-1]], **kwargs)
+            result = original_run([sys.executable, "-c", audit + python_command[-1]], **kwargs)
             results.append(result)
             return result
 
@@ -166,7 +168,7 @@ class RemoteTests(unittest.TestCase):
 
         def local_ssh(command, **kwargs):
             python_command = shlex.split(command[-1])
-            python_command[0] = "python3.12"
+            python_command[0] = sys.executable
             return original_run(python_command, **kwargs)
 
         second_env, second_digest = self.fixture.identity("e" * 40)
@@ -191,7 +193,7 @@ class RemoteTests(unittest.TestCase):
 
         def local_ssh(command, **kwargs):
             python_command = shlex.split(command[-1])
-            python_command[0] = "python3.12"
+            python_command[0] = sys.executable
             return original_run(python_command, **kwargs)
 
         self.fixture.handler.requests.clear()
@@ -212,7 +214,7 @@ class RemoteTests(unittest.TestCase):
 
         def local_ssh(command, **kwargs):
             python_command = shlex.split(command[-1])
-            python_command[0] = "python3.12"
+            python_command[0] = sys.executable
             return original_run(python_command, **kwargs)
 
         self.fixture.handler.bad_digest = target.digest
@@ -225,7 +227,7 @@ class RemoteTests(unittest.TestCase):
         self.assertFalse((settings.release_root / ".pending.json").exists())
         self.assertIn((target.digest, "index.html"), self.fixture.handler.requests)
         self.assertEqual({name for digest, name in self.fixture.handler.requests if digest == current},
-                         {"release.json", "index.html", "assets/app.js", "source.json", "wasm_exec.js", "transit.wasm"})
+                         {"release.json", "", "index.html", "assets/app.js", "source.json", "wasm_exec.js", "transit.wasm"})
         self.assertEqual(self.fixture.handler.requests.count((current, "release.json")), 2)
 
     # Covers REQ-017, REQ-018, REQ-019, REQ-020: failed operator proof never certifies B.
@@ -234,7 +236,7 @@ class RemoteTests(unittest.TestCase):
 
         def local_ssh(command, **kwargs):
             python_command = shlex.split(command[-1])
-            python_command[0] = "python3.12"
+            python_command[0] = sys.executable
             return original_run(python_command, **kwargs)
 
         second_env, second_digest = self.fixture.identity("e" * 40)
@@ -253,9 +255,20 @@ class RemoteTests(unittest.TestCase):
     # Covers REQ-020.
     def test_destination_rejects_oversized_header(self):
         bootstrap = Path("deploy/bootstrap.py").read_text()
-        completed = subprocess.run(["python3.12", "-c", bootstrap], input=struct.pack(">I", 8193), capture_output=True)
+        completed = subprocess.run([sys.executable, "-c", bootstrap], input=struct.pack(">I", 8193), capture_output=True)
         self.assertNotEqual(completed.returncode, 0)
         self.assertFalse((self.settings.release_root / "current").exists())
+
+    def test_fifo_cache_refuses_all_remote_actions_before_ssh(self):
+        entry = self.settings.artifact_cache / (self.digest + ".tar.gz")
+        entry.unlink()
+        os.mkfifo(entry)
+        with patch("deploy.remote.subprocess.run") as ssh:
+            for action in ("activate", "verify", "rollback"):
+                with self.subTest(action=action):
+                    with self.assertRaisesRegex(ValueError, "regular file"):
+                        run_remote(action, self.context, self.settings)
+            ssh.assert_not_called()
 
 
 def load_tests(loader, tests, pattern):

@@ -1,14 +1,16 @@
 import { createServer } from 'node:http';
 import { createReadStream, statSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const root = resolve(process.env.ORBIT_SITE_DIR ?? 'dist');
 const prefix = '/exhibit/orbit/';
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.wasm': 'application/wasm', '.json': 'application/json' };
 
-createServer((request, response) => {
+export function handleRequest(request, response) {
   if (request.method !== 'GET') { response.writeHead(405).end(); return; }
-  const pathname = new URL(request.url, 'http://localhost').pathname;
+  let pathname;
+  try { pathname = new URL(request.url, 'http://localhost').pathname; } catch { response.writeHead(400).end(); return; }
   if (pathname === '/healthz') { response.writeHead(200, { 'Content-Type': 'text/plain' }).end('ready'); return; }
   if (pathname === '/') { response.writeHead(302, { Location: prefix }).end(); return; }
   if (!pathname.startsWith(prefix)) { response.writeHead(404).end(); return; }
@@ -21,7 +23,18 @@ createServer((request, response) => {
     const stat = statSync(path);
     if (!stat.isFile()) { response.writeHead(404).end(); return; }
     const extension = path.slice(path.lastIndexOf('.'));
-    response.writeHead(200, { 'Content-Type': types[extension] ?? 'application/octet-stream', 'Content-Length': stat.size, 'Cache-Control': 'no-store' });
-    createReadStream(path).pipe(response);
+    const stream = createReadStream(path);
+    stream.on('error', () => {
+      if (response.headersSent) response.destroy();
+      else response.writeHead(404).end();
+    });
+    stream.on('open', () => {
+      response.writeHead(200, { 'Content-Type': types[extension] ?? 'application/octet-stream', 'Content-Length': stat.size, 'Cache-Control': 'no-store' });
+      stream.pipe(response);
+    });
   } catch { response.writeHead(404).end(); }
-}).listen(Number(process.env.PORT ?? 4173), '127.0.0.1');
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  createServer(handleRequest).listen(Number(process.env.PORT ?? 4173), '127.0.0.1');
+}

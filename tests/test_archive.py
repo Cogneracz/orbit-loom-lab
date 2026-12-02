@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from deploy import archive
+from scripts import package as package_script
 
 REVISION = "a" * 40
 
@@ -91,6 +92,13 @@ class ArchiveTests(unittest.TestCase):
         truncated.write_bytes(output.read_bytes()[:-3])
         with self.assertRaises((EOFError, OSError)):
             archive.inspect_extract(truncated, archive.sha256_file(truncated), REVISION, staging / "site")
+
+    def test_cache_copy_refuses_bytes_past_compressed_limit(self):
+        source = self.root / "cache.tar.gz"
+        source.write_bytes(b"12345")
+        with patch.object(archive, "MAX_COMPRESSED", 4):
+            with self.assertRaisesRegex(ValueError, "compressed"):
+                archive.copy_verified_cache(source, self.root / "copy.tar.gz", archive.sha256_file(source))
 
     # Covers REQ-016: each finite limit accepts its exact boundary and refuses one over.
     def test_compressed_and_expanded_limits_are_inclusive(self):
@@ -174,6 +182,44 @@ class ArchiveTests(unittest.TestCase):
         staging.mkdir()
         with self.assertRaisesRegex(ValueError, "metadata"):
             archive.inspect_extract(output, archive.sha256_file(output), REVISION, staging / "site")
+
+
+class PackageEntryTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "dist").mkdir()
+        (self.root / "dist" / "source.json").write_text(json.dumps({"sourceRevision": REVISION}))
+        previous = Path.cwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, previous)
+
+    def test_clean_matching_source_is_packaged(self):
+        with patch.object(package_script, "git", side_effect=[REVISION, ""]), \
+             patch.object(package_script, "package_site", return_value="digest") as packager, \
+             patch("sys.argv", ["package.py"]):
+            package_script.main()
+        packager.assert_called_once_with("dist", Path(f"orbit-loom-{REVISION}.tar.gz"))
+
+    def test_dirty_tracked_or_untracked_source_refuses_packaging(self):
+        for status in (" M wasm/transit.go", "?? extra.txt"):
+            with self.subTest(status=status), \
+                 patch.object(package_script, "git", side_effect=[REVISION, status]), \
+                 patch.object(package_script, "package_site") as packager, \
+                 patch("sys.argv", ["package.py"]):
+                with self.assertRaisesRegex(ValueError, "dirty"):
+                    package_script.main()
+                packager.assert_not_called()
+
+    def test_built_revision_mismatch_refuses_packaging(self):
+        (self.root / "dist" / "source.json").write_text(json.dumps({"sourceRevision": "b" * 40}))
+        with patch.object(package_script, "git", side_effect=[REVISION, ""]), \
+             patch.object(package_script, "package_site") as packager, \
+             patch("sys.argv", ["package.py"]):
+            with self.assertRaisesRegex(ValueError, "revision mismatch"):
+                package_script.main()
+            packager.assert_not_called()
 
 
 if __name__ == "__main__":

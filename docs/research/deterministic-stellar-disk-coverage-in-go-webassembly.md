@@ -2,7 +2,7 @@
 forge_research: 1
 topic: deterministic-stellar-disk-coverage-in-go-webassembly
 title: Deterministic stellar disk coverage in Go WebAssembly
-status: active
+status: superseded
 researched_at: 2026-12-02
 issue: 2
 job: oR-Tt47BwN3c
@@ -20,7 +20,7 @@ sources:
 
 # Deterministic stellar disk coverage in Go WebAssembly
 
-Researched by Forge on 2026-12-02 for issue #2 at repository revision `30a4f4e0d8df0521f9cdebffeda2be513e555693`. Status: active. Reuse this decision instead of researching the topic again; mark it `status: superseded` when its scope no longer applies. Research does not establish implementation, test, acceptance or deployment success.
+Researched by Forge on 2026-12-02 for issue #2 at repository revision `30a4f4e0d8df0521f9cdebffeda2be513e555693`. Status: superseded by `boundary-arc-integration-for-stellar-coverage.md` for the production coverage kernel. Research does not establish implementation, test, acceptance or deployment success.
 
 ## Problem
 

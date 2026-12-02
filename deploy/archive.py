@@ -27,6 +27,25 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+def copy_verified_cache(cache, destination, expected_digest):
+    fd = os.open(cache, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    digest = hashlib.sha256()
+    copied = 0
+    with os.fdopen(fd, "rb") as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise ValueError("cache entry is not a regular file")
+        with Path(destination).open("xb") as output:
+            while chunk := source.read(min(1024 * 1024, MAX_COMPRESSED - copied + 1)):
+                copied += len(chunk)
+                if copied > MAX_COMPRESSED:
+                    raise ValueError("compressed artifact exceeds limit")
+                digest.update(chunk)
+                output.write(chunk)
+    if digest.hexdigest() != expected_digest:
+        raise ValueError("cache artifact digest mismatch")
+    return Path(destination)
+
+
 def _safe_name(name):
     if not name or len(name.encode("utf-8")) > MAX_NAME or len(name.split("/")) > MAX_DEPTH:
         raise ValueError("unsafe archive name")

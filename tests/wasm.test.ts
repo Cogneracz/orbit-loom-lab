@@ -36,4 +36,11 @@ test('real compiled Go bridge computes scenes and survives invalid requests', as
   assert.ok(Math.abs(triple.scene.light - 100 * (1 / 6 + Math.sqrt(3) / (2 * Math.PI))) <= 0.001);
   assert.deepEqual(triple.scene.planets.map((planet: { state: string }) => planet.state), ['crossing', 'crossing']);
   assert.deepEqual(JSON.parse(bridge(tripleRequest)), triple);
+  const thinGap = JSON.parse(bridge(JSON.stringify({ time: 1, orbits: [
+    { axis: 800000.000024, period: 12, epoch: 0, impact: 0, radius: 400000 },
+    { axis: 800000.000024, period: 12, epoch: 2, impact: 0, radius: 400000 }
+  ] })));
+  const h = Math.abs(thinGap.scene.planets[0].x) - 400000;
+  const lower = 100 * 2 * (h * Math.sqrt(1 - h * h) + Math.asin(h)) / Math.PI;
+  assert.ok(h > 0 && thinGap.scene.light >= lower - 0.001);
 });

@@ -49,6 +49,9 @@ def verify_http(settings, context, site, inventory):
     served_html, html_type = get("index.html", len(html))
     if served_html != html or html_type != "text/html":
         raise ValueError("served entry differs")
+    entry_html, entry_type = _read(settings.public_url, len(html))
+    if entry_html != html or entry_type != "text/html":
+        raise ValueError("served entry differs")
     referenced = set(re.findall(rb'<script\b[^>]*\bsrc="([^"]+)"', html))
     if not referenced:
         raise ValueError("entry has no script bundle")

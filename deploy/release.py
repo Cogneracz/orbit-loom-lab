@@ -1,29 +1,33 @@
 """One local activation, HTTP verification and verified rollback policy."""
 
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
-import stat
 import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy.archive import MAX_COMPRESSED, inspect_extract, sha256_file
+from deploy.archive import copy_verified_cache, inspect_extract, sha256_file
 from deploy.context import load_context, load_settings
 from deploy.http_verify import verify_http
 
 
 def _record(path, value):
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-    fd = os.open(path, flags, 0o400)
-    with os.fdopen(fd, "w") as output:
-        json.dump(value, output, sort_keys=True, separators=(",", ":"))
-        output.write("\n")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=Path(path).parent, prefix=".record-", delete=False) as output:
+            temporary = output.name
+            os.fchmod(output.fileno(), 0o400)
+            json.dump(value, output, sort_keys=True, separators=(",", ":"))
+            output.write("\n")
+        os.link(temporary, path)
+    finally:
+        if temporary is not None:
+            Path(temporary).unlink(missing_ok=True)
 
 
 def _prepare_root(settings, context):
@@ -76,21 +80,7 @@ def _select(root, digest):
 
 def _candidate_archive(settings, context, stage):
     cache = settings.artifact_cache / (context.digest + ".tar.gz")
-    fd = os.open(cache, os.O_RDONLY | os.O_NOFOLLOW)
-    digest = hashlib.sha256()
-    copied = 0
-    with os.fdopen(fd, "rb") as source, (stage / "artifact.tar.gz").open("xb") as output:
-        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-            raise ValueError("cache entry is not a regular file")
-        while chunk := source.read(1024 * 1024):
-            copied += len(chunk)
-            if copied > MAX_COMPRESSED:
-                raise ValueError("compressed artifact exceeds limit")
-            digest.update(chunk)
-            output.write(chunk)
-    if digest.hexdigest() != context.digest:
-        raise ValueError("cache artifact digest mismatch")
-    return stage / "artifact.tar.gz"
+    return copy_verified_cache(cache, stage / "artifact.tar.gz", context.digest)
 
 
 def _retained(root, context, require_verified=False):
@@ -136,8 +126,8 @@ def _context_for_digest(root, digest):
 
 def _activate(root, settings, context):
     previous = _promote(root, settings, context)
-    site, inventory, stored = _retained(root, context)
     try:
+        site, inventory, stored = _retained(root, context)
         result = verify_http(settings, context, site, inventory)
         _mark_verified(root, context, stored)
         return result
@@ -256,6 +246,11 @@ def _remote_phase(root, settings, context, phase, previous):
         return {"restored": previous}
     else:
         raise ValueError("unsupported remote phase")
+    result = {"previous": prior}
+    if prior is not None and prior != context.digest:
+        result["previousInventory"] = json.loads((root / "releases" / prior / "inventory.json").read_text())
+        import base64
+        result["previousArchive"] = base64.b64encode((root / "releases" / prior / "artifact.tar.gz").read_bytes()).decode("ascii")
     try:
         _record(pending, {"digest": context.digest, "previous": prior})
         if phase != "prepare-verify":
@@ -263,11 +258,6 @@ def _remote_phase(root, settings, context, phase, previous):
     except Exception:
         pending.unlink(missing_ok=True)
         raise
-    result = {"previous": prior}
-    if prior is not None and prior != context.digest:
-        result["previousInventory"] = json.loads((root / "releases" / prior / "inventory.json").read_text())
-        import base64
-        result["previousArchive"] = base64.b64encode((root / "releases" / prior / "artifact.tar.gz").read_bytes()).decode("ascii")
     return result
 
 

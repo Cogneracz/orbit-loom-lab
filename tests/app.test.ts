@@ -137,7 +137,7 @@ test('fractional deep link keeps the accessible native range exact through keybo
   await expect(range).toHaveValue('0.125');
   await expect(range).toHaveAttribute('aria-valuetext', 'Instant: 0.125 fictional days');
   await expect(page.locator('#instant')).toHaveText('Instant: 0.125');
-  await expect(page.locator('#light')).toHaveText('Relative light: 93.156985%');
+  await expect(page.locator('#light')).toHaveText('Relative light: 93.156984%');
   await range.focus();
   await page.keyboard.press('ArrowRight');
   await expect(range).toBeFocused();

@@ -37,6 +37,30 @@ func TestIdenticalForegroundDisksCountOnce(t *testing.T) {
 	}
 }
 
+// Covers REQ-005: the stellar strip between two large foreground disks is visible.
+func TestLargeDiskThinGap(t *testing.T) {
+	left := Orbit{Axis: 800000.000024, Period: 12, Epoch: 0, Radius: 400000}
+	right := Orbit{Axis: 800000.000024, Period: 12, Epoch: 2, Radius: 400000}
+	scene, err := Compute(Request{Time: 1, Orbits: []Orbit{left, right}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := math.Abs(scene.Planets[0].X) - left.Radius
+	lower := 100 * 2 * (h*math.Sqrt(1-h*h) + math.Asin(h)) / math.Pi
+	if h <= 0 || scene.Light < lower-0.001 {
+		t.Fatalf("thin gap light %.9f below independent strip bound %.9f", scene.Light, lower)
+	}
+}
+
+func TestNearlyCoincidentLargeDisksKeepHalfLight(t *testing.T) {
+	first := Orbit{Axis: 800000, Period: 12, Epoch: 0, Radius: 400000}
+	second := Orbit{Axis: 800000.0000000002, Period: 12, Epoch: 0, Radius: 400000}
+	scene, err := Compute(Request{Time: 1, Orbits: []Orbit{first, second}})
+	if err != nil || math.Abs(scene.Light-50) > 0.001 {
+		t.Fatalf("nearly coincident coverage: %+v %v", scene, err)
+	}
+}
+
 func overlap(r1, r2, distance float64) float64 {
 	if distance >= r1+r2 {
 		return 0
