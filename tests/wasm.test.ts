@@ -43,4 +43,12 @@ test('real compiled Go bridge computes scenes and survives invalid requests', as
   const h = Math.abs(thinGap.scene.planets[0].x) - 400000;
   const lower = 100 * 2 * (h * Math.sqrt(1 - h * h) + Math.asin(h)) / Math.PI;
   assert.ok(h > 0 && thinGap.scene.light >= lower - 0.001);
+  for (const separation of [1e-17, -1e-17, 1e-16]) {
+    for (const horizontal of [false, true]) {
+      const first = { axis: 3, period: 12, epoch: 0, impact: 0, radius: 0.2 };
+      const second = { ...first, epoch: horizontal ? -separation * 2 / Math.PI : 0, impact: horizontal ? 0 : separation };
+      const near = JSON.parse(bridge(JSON.stringify({ time: 0, orbits: [first, second] })));
+      assert.ok(Math.abs(near.scene.light - 96) <= 0.001, `${separation} horizontal=${horizontal}: ${near.scene.light}`);
+    }
+  }
 });

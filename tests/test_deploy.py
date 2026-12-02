@@ -359,6 +359,29 @@ class DeployTests(unittest.TestCase):
         self.assertFalse((self.root / "current").is_symlink())
         self.assertFalse((self.root / ".verified" / (digest + ".json")).exists())
 
+    def test_failed_candidate_rename_cleans_read_only_staging(self):
+        first_env, first_digest = self.identity("a" * 40)
+        first = load_context(first_env)
+        run("activate", first, load_settings(first, first_env))
+        second_env, second_digest = self.identity("b" * 40)
+        second = load_context(second_env)
+        original_replace = os.replace
+
+        def fail_candidate(source, destination):
+            if Path(destination) == self.root / "releases" / second_digest:
+                raise OSError("candidate replacement failed")
+            return original_replace(source, destination)
+
+        try:
+            (self.root / "releases").chmod(0o500)
+            with patch("deploy.release.os.replace", side_effect=fail_candidate):
+                with self.assertRaisesRegex(OSError, "candidate replacement failed"):
+                    run("activate", second, load_settings(second, second_env))
+            self.assertEqual(list((self.root / ".staging").iterdir()), [])
+            self.assertEqual((self.root / "current").readlink().parts[1], first_digest)
+        finally:
+            (self.root / "releases").chmod(0o700)
+
     # Covers REQ-017, REQ-018.
     def test_writer_and_unreachable_http_refuse_healthy_result(self):
         environ, digest = self.identity("6" * 40)

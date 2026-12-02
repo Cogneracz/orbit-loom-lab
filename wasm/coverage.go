@@ -57,11 +57,9 @@ func distanceSquared(a, b disk) *big.Rat {
 	return new(big.Rat).Add(rationalSquare(dx), rationalSquare(dy))
 }
 
-func within(p point, circle disk) bool {
-	dx := new(big.Rat).Sub(rational(p.x), rational(circle.x))
-	dy := new(big.Rat).Sub(rational(p.y), rational(circle.y))
-	d2 := new(big.Rat).Add(rationalSquare(dx), rationalSquare(dy))
-	return d2.Cmp(rationalSquare(rational(circle.radius))) <= 0
+func positiveOverlap(a, b disk) bool {
+	radius := new(big.Rat).Add(rational(a.radius), rational(b.radius))
+	return distanceSquared(a, b).Cmp(rationalSquare(radius)) < 0
 }
 
 func crossings(a, b disk) (point, point) {
@@ -106,21 +104,27 @@ func segment(theta float64) float64 {
 	return sum
 }
 
-func arcMidpoint(circle disk, start, end point, theta, middle float64) point {
+func arcWithin(circle, other disk, start, end point, theta, middle float64) bool {
 	// Normalize the endpoint bisector before adding a large circle center.
 	x := add(sub(exact(start.x), exact(circle.x)), sub(exact(end.x), exact(circle.x)))
 	y := add(sub(exact(start.y), exact(circle.y)), sub(exact(end.y), exact(circle.y)))
 	length := new(big.Float).SetPrec(256).Sqrt(add(square(x), square(y)))
 	if length.Sign() == 0 || math.Abs(theta-math.Pi) < 1e-8 {
-		return point{circle.x + circle.radius*math.Cos(middle), circle.y + circle.radius*math.Sin(middle)}
+		x, y = exact(math.Cos(middle)), exact(math.Sin(middle))
+	} else {
+		x, y = quotient(x, length), quotient(y, length)
+		if theta > math.Pi {
+			x.Neg(x)
+			y.Neg(y)
+		}
 	}
-	scale := quotient(exact(circle.radius), length)
-	if theta > math.Pi {
-		scale.Neg(scale)
-	}
-	px, _ := add(exact(circle.x), mul(scale, x)).Float64()
-	py, _ := add(exact(circle.y), mul(scale, y)).Float64()
-	return point{px, py}
+	dx := sub(exact(circle.x), exact(other.x))
+	dy := sub(exact(circle.y), exact(other.y))
+	radius := exact(circle.radius)
+	distance := add(square(dx), square(dy))
+	distance = add(distance, sub(square(radius), square(exact(other.radius))))
+	distance = add(distance, mul(mul(exact(2), radius), add(mul(dx, x), mul(dy, y))))
+	return distance.Sign() <= 0
 }
 
 func intersectionArea(input []disk) float64 {
@@ -169,10 +173,9 @@ func intersectionArea(input []disk) float64 {
 				continue
 			}
 			middle := start.angle + theta/2
-			p := arcMidpoint(circle, start.point, end.point, theta, middle)
 			inside := true
 			for k, other := range circles {
-				if k != i && !within(p, other) {
+				if k != i && !arcWithin(circle, other, start.point, end.point, theta, middle) {
 					inside = false
 					break
 				}

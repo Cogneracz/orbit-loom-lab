@@ -24,11 +24,16 @@ export function handleRequest(request, response) {
     if (!stat.isFile()) { response.writeHead(404).end(); return; }
     const extension = path.slice(path.lastIndexOf('.'));
     const stream = createReadStream(path);
+    response.on('close', () => {
+      if (!response.writableFinished) stream.destroy();
+    });
     stream.on('error', () => {
+      if (response.destroyed) return;
       if (response.headersSent) response.destroy();
       else response.writeHead(404).end();
     });
     stream.on('open', () => {
+      if (response.destroyed) return;
       response.writeHead(200, { 'Content-Type': types[extension] ?? 'application/octet-stream', 'Content-Length': stat.size, 'Cache-Control': 'no-store' });
       stream.pipe(response);
     });

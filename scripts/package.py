@@ -25,6 +25,8 @@ def main():
     if git("status", "--porcelain", "--untracked-files=normal"):
         raise ValueError("source checkout is dirty")
     source = json.loads(Path("dist/source.json").read_text())
+    if source.get("validated") is not True:
+        raise ValueError("built source was not validated")
     if source.get("sourceRevision") != revision:
         raise ValueError("built source revision mismatch")
     output = args.output or Path(f"orbit-loom-{revision}.tar.gz")

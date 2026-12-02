@@ -162,6 +162,12 @@ def _promote(root, settings, context, select=True):
         finally:
             if stage.exists():
                 import shutil
+                site = stage / "site"
+                if site.exists():
+                    for path in site.rglob("*"):
+                        if path.is_dir():
+                            path.chmod(0o700)
+                    site.chmod(0o700)
                 shutil.rmtree(stage)
     _retained(root, context)
     if select:

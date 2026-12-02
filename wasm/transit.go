@@ -84,7 +84,7 @@ func Compute(request Request) (Scene, error) {
 	for i, orbit := range request.Orbits {
 		angle := 2 * math.Pi * (request.Time - orbit.Epoch) / orbit.Period
 		planet := Planet{X: orbit.Axis * math.Sin(angle), Y: orbit.Impact * math.Cos(angle), Z: orbit.Axis * math.Cos(angle), Radius: orbit.Radius, State: "clear"}
-		if planet.Z > 0 && math.Hypot(planet.X, planet.Y) < 1+planet.Radius {
+		if planet.Z > 0 && positiveOverlap(disk{radius: 1}, disk{x: planet.X, y: planet.Y, radius: planet.Radius}) {
 			planet.State = "crossing"
 			anyCrossing = true
 		}

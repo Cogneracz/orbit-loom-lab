@@ -1,5 +1,6 @@
 """Managed install command selects one matching Node/npm pair."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -8,6 +9,11 @@ import unittest
 
 
 class PinnedNpmTests(unittest.TestCase):
+    def test_browser_tests_use_prepared_environment(self):
+        scripts = json.loads(Path("package.json").read_text())["scripts"]
+        self.assertEqual(scripts["test:browser"], "playwright test")
+        self.assertEqual(scripts["test:browser:setup"], "playwright install --with-deps chromium")
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

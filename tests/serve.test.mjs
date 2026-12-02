@@ -66,3 +66,50 @@ test('asynchronous read failure closes a started response', async () => {
     syncBuiltinESMExports();
   }
 });
+
+test('client disconnect closes the file stream', async () => {
+  const path = join(root, 'large.wasm');
+  writeFileSync(path, Buffer.alloc(256 * 1024));
+  const original = fs.createReadStream;
+  let source;
+  fs.createReadStream = (...args) => {
+    source = original(...args);
+    return source;
+  };
+  syncBuiltinESMExports();
+  try {
+    const output = response();
+    handleRequest({ method: 'GET', url: '/exhibit/orbit/large.wasm' }, output);
+    await once(output, 'data');
+    const closed = once(source, 'close');
+    output.destroy();
+    await closed;
+    assert.equal(source.closed, true);
+  } finally {
+    fs.createReadStream = original;
+    syncBuiltinESMExports();
+  }
+});
+
+test('disconnect before file open does not start a response', async () => {
+  const path = join(root, 'early.wasm');
+  writeFileSync(path, 'content');
+  const original = fs.createReadStream;
+  const source = new PassThrough();
+  fs.createReadStream = () => source;
+  syncBuiltinESMExports();
+  try {
+    const output = response();
+    handleRequest({ method: 'GET', url: '/exhibit/orbit/early.wasm' }, output);
+    const closed = new Promise((resolve) => source.once('close', resolve));
+    output.destroy();
+    source.emit('error', new Error('late read failure'));
+    source.emit('open', 1);
+    await closed;
+    assert.equal(output.headersSent, false);
+    assert.equal(source.destroyed, true);
+  } finally {
+    fs.createReadStream = original;
+    syncBuiltinESMExports();
+  }
+});

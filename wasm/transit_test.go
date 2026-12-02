@@ -152,10 +152,52 @@ func TestBehindAndTangentAreClear(t *testing.T) {
 	if behind.Light != 100 || behind.Planets[0].State != "clear" {
 		t.Fatalf("behind: %+v", behind)
 	}
-	tangent := Orbit{Axis: 1.2, Period: 12, Epoch: -3, Impact: 0, Radius: 0.2}
+	tangent := Orbit{Axis: 1.25, Period: 12, Epoch: -3, Impact: 0, Radius: 0.25}
 	scene, _ := Compute(Request{Time: 0, Orbits: []Orbit{tangent, tangent}})
 	if scene.Light != 100 || scene.Planets[0].State != "clear" {
 		t.Fatalf("tangent: %+v", scene)
+	}
+}
+
+func TestTinyBoundaryCrossingAndExternalSeparation(t *testing.T) {
+	cases := []struct {
+		name, state string
+		impact      float64
+	}{
+		{"boundary overlap", "crossing", 1},
+		{"external tangent", "clear", 1.25},
+		{"separated", "clear", 1.5},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			radius := 1e-17
+			if item.impact > 1 {
+				radius = 0.25
+			}
+			orbit := Orbit{Axis: 3, Period: 12, Impact: item.impact, Radius: radius}
+			scene, err := Compute(Request{Orbits: []Orbit{orbit, orbit}})
+			if err != nil || scene.Planets[0].State != item.state || scene.Light != 100 {
+				t.Fatalf("state: %+v %v", scene, err)
+			}
+		})
+	}
+}
+
+func TestNearlyCoincidentSmallDisks(t *testing.T) {
+	for _, separation := range []float64{1e-17, -1e-17, 1e-16, 1e-15} {
+		for _, horizontal := range []bool{false, true} {
+			first := Orbit{Axis: 3, Period: 12, Radius: 0.2}
+			second := first
+			if horizontal {
+				second.Epoch = -separation * 2 / math.Pi
+			} else {
+				second.Impact = separation
+			}
+			scene, err := Compute(Request{Orbits: []Orbit{first, second}})
+			if err != nil || math.Abs(scene.Light-96) > 0.001 {
+				t.Fatalf("separation %g horizontal %v: got %.9f: %v", separation, horizontal, scene.Light, err)
+			}
+		}
 	}
 }
 

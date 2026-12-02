@@ -190,7 +190,7 @@ class PackageEntryTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         (self.root / "dist").mkdir()
-        (self.root / "dist" / "source.json").write_text(json.dumps({"sourceRevision": REVISION}))
+        (self.root / "dist" / "source.json").write_text(json.dumps({"sourceRevision": REVISION, "validated": True}))
         previous = Path.cwd()
         os.chdir(self.root)
         self.addCleanup(os.chdir, previous)
@@ -213,11 +213,20 @@ class PackageEntryTests(unittest.TestCase):
                 packager.assert_not_called()
 
     def test_built_revision_mismatch_refuses_packaging(self):
-        (self.root / "dist" / "source.json").write_text(json.dumps({"sourceRevision": "b" * 40}))
+        (self.root / "dist" / "source.json").write_text(json.dumps({"sourceRevision": "b" * 40, "validated": True}))
         with patch.object(package_script, "git", side_effect=[REVISION, ""]), \
              patch.object(package_script, "package_site") as packager, \
              patch("sys.argv", ["package.py"]):
             with self.assertRaisesRegex(ValueError, "revision mismatch"):
+                package_script.main()
+            packager.assert_not_called()
+
+    def test_unvalidated_source_refuses_packaging(self):
+        (self.root / "dist" / "source.json").write_text(json.dumps({"sourceRevision": REVISION}))
+        with patch.object(package_script, "git", side_effect=[REVISION, ""]), \
+             patch.object(package_script, "package_site") as packager, \
+             patch("sys.argv", ["package.py"]):
+            with self.assertRaisesRegex(ValueError, "not validated"):
                 package_script.main()
             packager.assert_not_called()
 
