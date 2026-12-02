@@ -83,12 +83,20 @@ def _candidate_archive(settings, context, stage):
     return copy_verified_cache(cache, stage / "artifact.tar.gz", context.digest)
 
 
+def _regular_retained_file(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("retained release contains a non-regular file")
+
+
 def _retained(root, context, require_verified=False):
     directory = root / "releases" / context.digest
     if not directory.is_dir() or directory.is_symlink():
         raise ValueError("release is not retained")
-    if any((directory / name).is_symlink() for name in ("site", "inventory.json", "artifact.tar.gz")):
+    if (directory / "site").is_symlink():
         raise ValueError("retained release contains a link")
+    for name in ("inventory.json", "artifact.tar.gz"):
+        _regular_retained_file(directory / name)
+    _regular_retained_file(directory / "site" / "release.json")
     stored = json.loads((directory / "inventory.json").read_text())
     if stored.get("identity") != context.identity:
         raise ValueError("retained identity mismatch")
@@ -120,7 +128,9 @@ def _retained(root, context, require_verified=False):
 
 def _context_for_digest(root, digest):
     from deploy.context import Context
-    identity = json.loads((root / "releases" / digest / "inventory.json").read_text())["identity"]
+    inventory = root / "releases" / digest / "inventory.json"
+    _regular_retained_file(inventory)
+    identity = json.loads(inventory.read_text())["identity"]
     return Context(identity["environmentId"], "retained", identity["sourceRevision"], identity["artifact"]["reference"], digest)
 
 
