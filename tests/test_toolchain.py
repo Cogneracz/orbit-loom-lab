@@ -1,0 +1,62 @@
+"""Managed install command selects one matching Node/npm pair."""
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+class PinnedNpmTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def pair(self, name, node_version, npm_version):
+        directory = self.root / name
+        directory.mkdir()
+        node = directory / "node"
+        node.write_text(f'''#!/bin/sh
+case "$1" in
+  --version) printf '%s\\n' 'v{node_version}' ;;
+  -p) case "$2" in *.engines.node*) printf '%s\\n' '24.18.0' ;; *) printf '%s\\n' '11.19.0' ;; esac ;;
+esac
+''')
+        node.chmod(0o700)
+        npm = directory / "npm"
+        npm.write_text(f'''#!/bin/sh
+if [ "$1" = '--version' ]; then printf '%s\\n' '{npm_version}'; else printf '%s\\n' "$*"; fi
+''')
+        npm.chmod(0o700)
+        return directory
+
+    def run_wrapper(self, path):
+        return subprocess.run(["/bin/sh", "scripts/pinned-npm.sh", "run", "build"],
+                              env={**os.environ, "PATH": path}, capture_output=True, text=True)
+
+    # Covers REQ-021: mismatching first pair is skipped.
+    def test_selects_later_matching_pair(self):
+        bad = self.pair("bad", "26.0.0", "11.12.1")
+        good = self.pair("good", "24.18.0", "11.19.0")
+        result = self.run_wrapper(f"{bad}:{good}")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), "run build")
+
+    # Covers REQ-021: missing pins fail closed.
+    def test_rejects_missing_matching_pair(self):
+        bad = self.pair("bad", "26.0.0", "11.12.1")
+        result = self.run_wrapper(str(bad))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unavailable", result.stderr)
+
+    # Covers REQ-021: already pinned pair executes original arguments.
+    def test_keeps_original_arguments(self):
+        good = self.pair("good", "24.18.0", "11.19.0")
+        result = self.run_wrapper(str(good))
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.strip(), "run build")
+
+
+if __name__ == "__main__":
+    unittest.main()

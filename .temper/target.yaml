@@ -1,5 +1,5 @@
-installCommand: npm ci
-buildCommand: npm run build
+installCommand: sh scripts/pinned-npm.sh ci
+buildCommand: sh scripts/pinned-npm.sh run build
 backend:
   command: node scripts/serve.mjs
   readyPath: /healthz

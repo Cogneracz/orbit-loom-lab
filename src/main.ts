@@ -22,7 +22,7 @@ app.innerHTML = `
         <h2 id="system">Ember Reach</h2><p id="status">Paused · Loading computation…</p>
         <label for="preset">Fictional system</label><select id="preset" disabled>${presets.map((preset) => `<option value="${preset.id}">${preset.name}</option>`).join('')}</select>
         <p id="range-label"></p>
-        <label for="time-range">Select instant</label><input id="time-range" type="range" step="0.01" disabled>
+        <label for="time-range">Select instant</label><input id="time-range" type="range" step="any" disabled>
         <form id="direct-form" novalidate><label for="time-entry">Enter exact instant</label><div class="entry-row"><input id="time-entry" type="number" step="any" disabled><button id="apply-instant" type="submit" disabled>Apply instant</button></div></form>
         <div class="comparisons"><button id="crossing-instant" type="button" disabled></button><button id="clear-instant" type="button" disabled></button></div>
         <div id="results" aria-live="polite"><p id="instant"></p><p id="light"></p><p id="first-state"></p><p id="second-state"></p></div>
@@ -53,6 +53,7 @@ function render(next: ResolvedState, historyMode: 'replace' | 'push'): void {
   rangeInput.min = String(next.preset.min);
   rangeInput.max = String(next.preset.max);
   rangeInput.value = String(next.time);
+  rangeInput.setAttribute('aria-valuetext', `Instant: ${next.time} fictional days`);
   timeInput.min = String(next.preset.min);
   timeInput.max = String(next.preset.max);
   timeInput.value = String(next.time);
@@ -69,11 +70,11 @@ function draw(scene: Scene): void {
   const disks = get<SVGGElement>('disks');
   const drawPlanet = (index: number) => {
     const planet = scene.planets[index];
-    const x = 320 + planet.x * 115;
-    const y = 220 - planet.y * 115;
-    return `<circle data-planet="${index}" cx="${x}" cy="${y}" r="${planet.radius * 115}" fill="url(#${index === 0 ? 'stripes' : 'dots'})" stroke="#202833" stroke-width="3"/>`;
+    const x = 320 + planet.x * 64;
+    const y = 220 - planet.y * 64;
+    return `<circle data-planet="${index}" cx="${x}" cy="${y}" r="${planet.radius * 64}" fill="url(#${index === 0 ? 'stripes' : 'dots'})" stroke="#202833" stroke-width="3"/>`;
   };
-  const star = '<circle cx="320" cy="220" r="115" fill="#f5d894" stroke="#a86d42" stroke-width="3"/>';
+  const star = '<circle cx="320" cy="220" r="64" fill="#f5d894" stroke="#a86d42" stroke-width="3"/>';
   disks.innerHTML = scene.planets.map((planet, index) => planet.z <= 0 ? drawPlanet(index) : '').join('') + star + scene.planets.map((planet, index) => planet.z > 0 ? drawPlanet(index) : '').join('');
 }
 

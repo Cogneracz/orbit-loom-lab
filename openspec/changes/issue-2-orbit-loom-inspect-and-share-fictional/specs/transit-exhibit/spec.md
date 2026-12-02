@@ -104,7 +104,7 @@ Covers: AC-007
 - **GIVEN** a state resolver with Ember Reach [-6,6] default 0 and Veil Harbor [0,24] default 6
 - **WHEN** the resolver selects Veil Harbor and the UI displays it
 - **THEN** Veil Harbor resolves to instant 6 and its range is documented as [0,24], distinct from Ember Reach [-6,6]
-EVIDENCE acceptance-test: tests/state.test.ts; tests/app.test.ts
+EVIDENCE acceptance-test: tests/app.test.ts
 
 ### Requirement: REQ-007 — Resolved shareable state and history
 WHEN a URL or navigation action supplies a preset and instant, the site SHALL restore and canonicalize the pair using the selected preset's defaults and nearest inclusive bounds.
@@ -152,7 +152,7 @@ Covers: AC-013
 - **GIVEN** the actual built transit.wasm and its matching standard Go support script
 - **WHEN** the Node integration and real browser load the compiled module and request crossing and clear scenes
 - **THEN** the exported Go callback returns the typed scene contract and known crossing/clear results without a JavaScript geometry substitute
-EVIDENCE acceptance-test: tests/wasm.test.ts; tests/app.test.ts
+EVIDENCE acceptance-test: tests/wasm.test.ts
 
 #### Scenario: Invalid bridge input is refused without a fake scene
 - **GIVEN** the initialized compiled module
@@ -184,7 +184,7 @@ Covers: AC-015
 - **GIVEN** an exact source checkout and the documented pinned toolchain inputs
 - **WHEN** a maintainer follows the installation, build, focused test and two-build reproduction commands
 - **THEN** the commands name the actual package scripts and Go/Python tests, cover crossing/clear/boundary/malformed cases and produce equal full archive SHA-256 values for identical inputs
-EVIDENCE acceptance-test: README.md; scripts/reproduce.mjs
+EVIDENCE acceptance-test: scripts/reproduce.mjs
 
 ### Requirement: REQ-012 — Public fictional experience
 WHEN a visitor uses the exhibit, the site SHALL identify its transit models as fictional illustrations and require only same-origin static assets without accounts, private data, tracking or paid services.

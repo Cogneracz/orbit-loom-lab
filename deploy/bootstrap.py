@@ -32,7 +32,7 @@ def main():
     artifact_size = header["artifactSize"]
     if type(artifact_size) is not int or artifact_size < 1 or artifact_size > MAX_ARTIFACT:
         raise ValueError("invalid transport artifact size")
-    if header["action"] not in ("activate", "verify", "rollback"):
+    if header["action"] not in ("prepare-activate", "prepare-verify", "prepare-rollback", "confirm", "abort"):
         raise ValueError("invalid transport action")
     root = Path(header["releaseRoot"])
     if not root.is_absolute() or ".." in root.parts or root == Path(root.anchor):
@@ -51,7 +51,7 @@ def main():
     marker = root / ".orbit-loom-root"
     if root.exists() and (not root.is_dir() or root.stat().st_uid != os.geteuid() or root.stat().st_mode & 0o022 or marker.is_symlink() or (any(root.iterdir()) and marker.read_text() != environment + "\n")):
         raise ValueError("foreign release root")
-    if header["action"] != "activate" and not (root / ".orbit-loom-root").is_file():
+    if header["action"] != "prepare-activate" and not (root / ".orbit-loom-root").is_file():
         raise ValueError("release root is not initialized")
     modules = {name: read_exact(sizes[name]) for name in MODULES}
     artifact = read_exact(artifact_size)
@@ -81,7 +81,7 @@ def main():
         from deploy.release import run
         context = load_context(header["context"])
         settings = Settings(root, cache, header["publicUrl"])
-        result = run(header["action"], context, settings)
+        result = run(header["action"], context, settings, header.get("previous"))
         print(json.dumps(result, sort_keys=True, separators=(",", ":")))
     finally:
         shutil.rmtree(stage)

@@ -135,6 +135,22 @@ def _context_for_digest(root, digest):
 
 
 def _activate(root, settings, context):
+    previous = _promote(root, settings, context)
+    site, inventory, stored = _retained(root, context)
+    try:
+        result = verify_http(settings, context, site, inventory)
+        _mark_verified(root, context, stored)
+        return result
+    except Exception:
+        _restore(root, previous, context)
+        if previous is not None:
+            prior = _context_for_digest(root, previous)
+            prior_site, prior_inventory, _ = _retained(root, prior, require_verified=True)
+            verify_http(settings, prior, prior_site, prior_inventory)
+        raise
+
+
+def _promote(root, settings, context, select=True):
     previous = _pointer(root)
     if previous is not None:
         _retained(root, _context_for_digest(root, previous), require_verified=True)
@@ -157,26 +173,28 @@ def _activate(root, settings, context):
             if stage.exists():
                 import shutil
                 shutil.rmtree(stage)
-    site, inventory, stored = _retained(root, context)
-    _select(root, context.digest)
-    try:
-        result = verify_http(settings, context, site, inventory)
-        record = root / ".verified" / (context.digest + ".json")
-        if not record.exists():
-            _record(record, stored)
-        elif json.loads(record.read_text()) != stored:
-            raise ValueError("verification record changed")
-        return result
-    except Exception:
-        if previous is None:
-            if _pointer(root) == context.digest:
-                (root / "current").unlink()
-        else:
-            _select(root, previous)
-            prior = _context_for_digest(root, previous)
-            prior_site, prior_inventory, _ = _retained(root, prior, require_verified=True)
-            verify_http(settings, prior, prior_site, prior_inventory)
-        raise
+    _retained(root, context)
+    if select:
+        _select(root, context.digest)
+    return previous
+
+
+def _mark_verified(root, context, stored):
+    record = root / ".verified" / (context.digest + ".json")
+    if not record.exists():
+        _record(record, stored)
+    elif json.loads(record.read_text()) != stored:
+        raise ValueError("verification record changed")
+
+
+def _restore(root, previous, context):
+    if _pointer(root) != context.digest:
+        raise ValueError("candidate pointer changed")
+    if previous is None:
+        (root / "current").unlink()
+    else:
+        _retained(root, _context_for_digest(root, previous), require_verified=True)
+        _select(root, previous)
 
 
 def _verify(root, settings, context):
@@ -184,11 +202,7 @@ def _verify(root, settings, context):
         raise ValueError("requested release is not current")
     site, inventory, stored = _retained(root, context)
     result = verify_http(settings, context, site, inventory)
-    record = root / ".verified" / (context.digest + ".json")
-    if not record.exists():
-        _record(record, stored)
-    elif json.loads(record.read_text()) != stored:
-        raise ValueError("verification record changed")
+    _mark_verified(root, context, stored)
     return result
 
 
@@ -201,24 +215,73 @@ def _rollback(root, settings, context):
     try:
         return verify_http(settings, context, site, inventory)
     except Exception:
-        if previous is None:
-            if _pointer(root) == context.digest:
-                (root / "current").unlink()
-        else:
-            _select(root, previous)
+        _restore(root, previous, context)
+        if previous is not None:
             prior = _context_for_digest(root, previous)
             prior_site, prior_inventory, _ = _retained(root, prior, require_verified=True)
             verify_http(settings, prior, prior_site, prior_inventory)
         raise
 
 
-def run(action, context, settings):
-    if action != "activate" and not (settings.release_root / ".orbit-loom-root").is_file():
+def _remote_phase(root, settings, context, phase, previous):
+    pending = root / ".pending.json"
+    if phase.startswith("prepare-") and pending.exists():
+        raise ValueError("remote release already pending")
+    if phase == "prepare-activate":
+        prior = _promote(root, settings, context, select=False)
+    elif phase == "prepare-rollback":
+        prior = _pointer(root)
+        _retained(root, context, require_verified=True)
+        if prior is not None and prior != context.digest:
+            _retained(root, _context_for_digest(root, prior), require_verified=True)
+    elif phase == "prepare-verify":
+        if _pointer(root) != context.digest:
+            raise ValueError("requested release is not current")
+        _retained(root, context)
+        prior = context.digest
+    elif phase == "confirm":
+        if json.loads(pending.read_text()) != {"digest": context.digest, "previous": previous}:
+            raise ValueError("remote release proof is not pending")
+        if _pointer(root) != context.digest:
+            raise ValueError("candidate pointer changed")
+        _, _, stored = _retained(root, context)
+        _mark_verified(root, context, stored)
+        pending.unlink()
+        return {**context.identity, "healthy": True}
+    elif phase == "abort":
+        if json.loads(pending.read_text()) != {"digest": context.digest, "previous": previous}:
+            raise ValueError("remote release proof is not pending")
+        _restore(root, previous, context)
+        pending.unlink()
+        return {"restored": previous}
+    else:
+        raise ValueError("unsupported remote phase")
+    try:
+        _record(pending, {"digest": context.digest, "previous": prior})
+        if phase != "prepare-verify":
+            _select(root, context.digest)
+    except Exception:
+        pending.unlink(missing_ok=True)
+        raise
+    result = {"previous": prior}
+    if prior is not None and prior != context.digest:
+        result["previousInventory"] = json.loads((root / "releases" / prior / "inventory.json").read_text())
+        import base64
+        result["previousArchive"] = base64.b64encode((root / "releases" / prior / "artifact.tar.gz").read_bytes()).decode("ascii")
+    return result
+
+
+def run(action, context, settings, previous=None):
+    if action not in ("activate", "prepare-activate") and not (settings.release_root / ".orbit-loom-root").is_file():
         raise ValueError("release root is not initialized")
     root = _prepare_root(settings, context)
     lock = os.open(root / ".writer.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if (root / ".pending.json").exists() and action not in ("confirm", "abort"):
+            raise ValueError("remote release already pending")
+        if action.startswith("prepare-") or action in ("confirm", "abort"):
+            return _remote_phase(root, settings, context, action, previous)
         return {"activate": _activate, "verify": _verify, "rollback": _rollback}[action](root, settings, context)
     finally:
         os.close(lock)

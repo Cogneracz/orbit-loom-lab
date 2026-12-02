@@ -129,6 +129,44 @@ test('narrow reduced-motion keyboard and range controls remain reachable', async
   await expect(page.locator('#apply-instant')).toBeInViewport();
 });
 
+// Covers REQ-002, REQ-003, AC-003, AC-011.
+test('fractional deep link keeps the accessible native range exact through keyboard input', async ({ page }) => {
+  await page.goto(`${route}?preset=ember-reach&time=0.125`);
+  const range = page.getByRole('slider', { name: 'Select instant' });
+  await expect(range).toBeEnabled();
+  await expect(range).toHaveValue('0.125');
+  await expect(range).toHaveAttribute('aria-valuetext', 'Instant: 0.125 fictional days');
+  await expect(page.locator('#instant')).toHaveText('Instant: 0.125');
+  await expect(page.locator('#light')).toHaveText('Relative light: 93.156985%');
+  await range.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(range).toBeFocused();
+  await expect(page.locator('#instant')).not.toHaveText('Instant: 0.125');
+  expect(await range.inputValue()).toBe(new URL(page.url()).searchParams.get('time'));
+});
+
+// Covers REQ-003, REQ-004, REQ-006, AC-004, AC-005, AC-007.
+test('both full planet disks remain inside the scene at clear instants and both bounds', async ({ page }) => {
+  for (const [preset, times] of [['ember-reach', [-6, 3, 6]], ['veil-harbor', [0, 10, 24]]] as const) {
+    for (const time of times) {
+      await page.goto(`${route}?preset=${preset}&time=${time}`);
+      await expect(page.locator('#time-range')).toBeEnabled();
+      const circles = await page.locator('#disks circle').evaluateAll((elements) => elements.map((element) => ({
+        x: Number(element.getAttribute('cx')),
+        y: Number(element.getAttribute('cy')),
+        radius: Number(element.getAttribute('r'))
+      })));
+      expect(circles).toHaveLength(3);
+      for (const circle of circles) {
+        expect(circle.x - circle.radius).toBeGreaterThanOrEqual(3);
+        expect(circle.x + circle.radius).toBeLessThanOrEqual(637);
+        expect(circle.y - circle.radius).toBeGreaterThanOrEqual(3);
+        expect(circle.y + circle.radius).toBeLessThanOrEqual(437);
+      }
+    }
+  }
+});
+
 // Covers REQ-009, AC-013.
 test('blocked Wasm shows failure and leaves controls disabled', async ({ page }) => {
   await page.route('**/transit.wasm', (route) => route.abort());

@@ -11,7 +11,7 @@ WHEN a release archive is built from identical source and pinned build inputs, t
 - **GIVEN** the same authorized revision, lockfile, compiler and compression inputs
 - **WHEN** the reproduction command performs two clean builds and packaging runs
 - **THEN** both archives have the same full SHA-256, embed the exact source.json revision and omit release.json and deployment-specific values
-EVIDENCE acceptance-test: scripts/reproduce.mjs; tests/test_archive.py
+EVIDENCE acceptance-test: scripts/reproduce.mjs
 
 #### Scenario: Archive metadata ignores filesystem incidental differences
 - **GIVEN** identical site bytes with different creation order, mtimes, umask and output filename
@@ -80,13 +80,13 @@ WHEN an archive is admitted, the release tooling SHALL verify its complete diges
 - **GIVEN** a digest-correct ordinary-file/directory site with its expected source identity
 - **WHEN** the action inspects and extracts it
 - **THEN** only approved site bytes appear under private same-filesystem staging and no link, external write or activation occurs before admission completes
-EVIDENCE acceptance-test: tests/test_archive.py; tests/test_deploy.py
+EVIDENCE acceptance-test: tests/test_deploy.py
 
 #### Scenario: Unsafe archive leaves the active release intact
 - **GIVEN** an active verified release and a candidate containing traversal, links, devices, sparse entries, duplicates, case aliases, conflicts or release.json
 - **WHEN** activation attempts admission
 - **THEN** it exits nonzero, cleans candidate staging, leaves current unchanged and creates no verification record for the candidate
-EVIDENCE acceptance-test: tests/test_archive.py; tests/test_deploy.py
+EVIDENCE acceptance-test: tests/test_deploy.py
 
 #### Scenario: Exact finite limits differ from over-limit input
 - **GIVEN** archives at and one unit above compressed 32 MiB, decompressed 128 MiB, per-file 16 MiB, total payload 64 MiB, 2048 members, 240-byte names or 12-component paths
@@ -98,7 +98,7 @@ EVIDENCE acceptance-test: tests/test_archive.py
 - **GIVEN** a wrong digest, truncated gzip stream, oversized metadata or invalid tar input
 - **WHEN** activation inspects the candidate
 - **THEN** it exits nonzero without promotion, eligibility or writes outside the private application staging tree
-EVIDENCE acceptance-test: tests/test_archive.py; tests/test_deploy.py
+EVIDENCE acceptance-test: tests/test_deploy.py
 
 ### Requirement: REQ-017 — Verified atomic activation
 WHEN a candidate passes artifact and source verification, activation SHALL select its immutable release through one same-filesystem atomic pointer replacement and establish eligibility only after served-byte verification.
@@ -175,7 +175,7 @@ WHERE an operator profile supplies sshTarget, release actions SHALL use the alre
 #### Scenario: Remote activation requires local and target digest checks
 - **GIVEN** a valid private staging profile with a safe enrolled alias and a locally digest-verified artifact
 - **WHEN** the SSH transport executes against a local process double
-- **THEN** argv includes StrictHostKeyChecking=yes, BatchMode=yes and ForwardAgent=no, the exact artifact reaches the destination policy, and target-side admission and HTTP verification precede success
+- **THEN** argv includes StrictHostKeyChecking=yes, BatchMode=yes and ForwardAgent=no, the exact artifact reaches the destination policy, and target-side admission plus operator-side HTTP verification precede success
 EVIDENCE acceptance-test: tests/test_remote.py
 
 #### Scenario: Unsafe SSH input is refused without invocation
@@ -203,10 +203,10 @@ WHEN the same-project release gate evaluates a source SHA, it SHALL consume exec
 - **GIVEN** a nonempty release criteria array and a built site at the managed target
 - **WHEN** orbit-route waits for the enabled control, clicks Clear instant and runs deterministic assert_text steps
 - **THEN** the visible instant equals 3 and the light equals 100%, using native browser_flow value.steps with {kind,args} after a real visitor action
-EVIDENCE acceptance-test: tests/app.test.ts; .temper/release-criteria.json
+EVIDENCE acceptance-test: tests/app.test.ts
 
 #### Scenario: Managed target serves built bytes on the injected port
 - **GIVEN** a fresh exact-SHA checkout with the declared install/build commands
 - **WHEN** the managed runner boots backend command with its injected PORT
 - **THEN** the real foreground static HTTP server serves the bundled non-root route and JS/Wasm MIME types, readiness succeeds and teardown stops only that process with frontend/database disabled
-EVIDENCE acceptance-test: tests/app.test.ts; .temper/target.yaml
+EVIDENCE acceptance-test: tests/app.test.ts

@@ -5,6 +5,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -107,8 +108,17 @@ class DeployTests(unittest.TestCase):
     # Covers REQ-014, REQ-015, REQ-017, REQ-018, REQ-019.
     def test_qa_contract_and_verified_A_B_A_rollback(self):
         contract = json.loads(Path("deploy/rivet.json").read_text())
+        self.assertEqual(set(contract), {"schemaVersion", "environments"})
         self.assertEqual(contract["schemaVersion"], "rivet.deploy.v1")
-        self.assertEqual(contract["temper"]["requiredCriteria"], ["orbit-route"])
+        for name, server in (("qa", "orbit-loom-qa"), ("staging", "orbit-loom-stage")):
+            profile = contract["environments"][name]
+            self.assertEqual(profile["server"], server)
+            self.assertEqual(profile["artifactKind"], "file")
+            self.assertEqual(profile["migration"], "none")
+            for action in ("deploy", "verify", "rollback"):
+                self.assertEqual(profile[action], {"path": f"deploy/{'activate' if action == 'deploy' else action}.sh", "args": []})
+            self.assertEqual(profile["passEnvironment"], ["ORBIT_RELEASE_ROOT", "ORBIT_ARTIFACT_CACHE", "ORBIT_PUBLIC_URL"])
+            self.assertEqual(profile["temper"], {"projectId": "LYd1u83oV7BB", "profile": "release", "requiredCriteria": ["orbit-route"], "postDeploy": False})
         first_env, first_digest = self.identity("a" * 40)
         first = load_context(first_env)
         settings = load_settings(first, first_env)
@@ -217,6 +227,19 @@ class DeployTests(unittest.TestCase):
             self.assertEqual(value["artifact"]["digest"], "sha256:" + digest)
             self.assertEqual(value["healthy"], True)
             self.assertEqual(result.stderr, "")
+
+    # Covers REQ-017, REQ-018, REQ-019: wrappers choose Python 3.12 after an older default.
+    def test_shell_actions_use_available_python_312(self):
+        environ, digest = self.identity("8" * 40)
+        bin_directory = self.base / "bin"
+        bin_directory.mkdir()
+        (bin_directory / "python3").write_text("#!/bin/sh\nexit 1\n")
+        (bin_directory / "python3").chmod(0o700)
+        (bin_directory / "python3.12").symlink_to(shutil.which("python3.12"))
+        environment = {**os.environ, **environ, "PATH": f"{bin_directory}:/usr/bin:/bin"}
+        for action in ("activate", "verify", "rollback"):
+            result = subprocess.run([f"deploy/{action}.sh"], env=environment, capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(result.stdout)["artifact"]["digest"], "sha256:" + digest)
 
     # Covers REQ-015, REQ-017, REQ-019.
     def test_foreign_root_and_pointer_replace_failure_refuse(self):
