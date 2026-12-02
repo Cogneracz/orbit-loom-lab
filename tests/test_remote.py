@@ -94,6 +94,7 @@ class RemoteTests(unittest.TestCase):
         root = self.settings.release_root
         root.mkdir(mode=0o700)
         (root / ".orbit-loom-root").write_text(self.context.environment_id + "\n")
+        (root / ".orbit-loom-root").chmod(0o400)
         outside = self.fixture.base / "outside"
         outside.mkdir()
         (outside / "keep").write_bytes(b"unchanged")
@@ -132,6 +133,7 @@ class RemoteTests(unittest.TestCase):
         root = self.settings.release_root
         root.mkdir(mode=0o700)
         (root / ".orbit-loom-root").write_text(self.context.environment_id + "\n")
+        (root / ".orbit-loom-root").chmod(0o400)
         staging = root / ".staging"
         staging.mkdir(mode=0o700)
         original_run = subprocess.run
@@ -269,6 +271,157 @@ class RemoteTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "regular file"):
                         run_remote(action, self.context, self.settings)
             ssh.assert_not_called()
+
+    # Covers REQ-015, REQ-017, REQ-018, REQ-019, REQ-020.
+    def test_private_login_descendant_initializes_verifies_and_rolls_back(self):
+        root = self.fixture.home / "apps" / "orbit"
+        root.mkdir(mode=0o700, parents=True)
+        self.fixture.handler.site_root = root
+        linked = self.fixture.base / "operator-link"
+        linked.symlink_to(self.fixture.home, target_is_directory=True)
+        config = self.fixture.home / ".config" / "orbit-loom" / "rivet" / "orbit-loom-lab:qa.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({"sshTarget": "enrolled-host"}))
+        config.chmod(0o600)
+        settings = load_settings(self.context, {**self.environ, "ORBIT_RELEASE_ROOT": str(linked / "app")})
+        second_env, second_digest = self.fixture.identity("e" * 40)
+        second = load_context(second_env)
+        original_run = subprocess.run
+
+        def local_ssh(command, **kwargs):
+            frame = kwargs["input"]
+            size = struct.unpack(">I", frame[:4])[0]
+            header = json.loads(frame[4:4 + size])
+            self.assertEqual(header["releaseRoot"], str(linked / "app"))
+            # The same pathname names different objects on operator and destination.
+            header["releaseRoot"] = str(root)
+            encoded = json.dumps(header).encode()
+            kwargs["input"] = struct.pack(">I", len(encoded)) + encoded + frame[4 + size:]
+            python_command = shlex.split(command[-1])
+            python_command[0] = sys.executable
+            return original_run(python_command, cwd=self.fixture.home,
+                                env={**os.environ, "HOME": str(self.fixture.home)}, **kwargs)
+
+        with patch("deploy.remote.subprocess.run", side_effect=local_ssh):
+            self.assertTrue(run_remote("activate", self.context, settings)["healthy"])
+            self.assertTrue(run_remote("verify", self.context, settings)["healthy"])
+            self.assertTrue(run_remote("activate", second, settings)["healthy"])
+            self.assertTrue(run_remote("rollback", self.context, settings)["healthy"])
+        self.assertEqual((root / "current").readlink().parts[1], self.digest)
+        self.assertTrue((root / ".verified" / (second_digest + ".json")).is_file())
+        self.assertFalse((root / ".pending.json").exists())
+
+    # Covers REQ-015, REQ-016, REQ-020: observe *all* writes before refusal.
+    def test_destination_boundary_refusals_precede_mutation(self):
+        root = self.fixture.home / "apps" / "orbit"
+        root.mkdir(mode=0o700, parents=True)
+        frames = []
+
+        def capture(command, **kwargs):
+            frames.append(kwargs["input"])
+            return subprocess.CompletedProcess(command, 1, b"", b"rejected")
+
+        with patch("deploy.remote.subprocess.run", side_effect=capture):
+            with self.assertRaises(ValueError):
+                run_remote("activate", self.context, replace(self.settings, release_root=root))
+        frame = frames[0]
+        size = struct.unpack(">I", frame[:4])[0]
+        header = json.loads(frame[4:4 + size])
+        bootstrap = Path("deploy/bootstrap.py").read_text()
+        audit = (
+            "import sys\n"
+            "def audit(event, args):\n"
+            "    if event in ('os.mkdir', 'os.remove', 'os.rename', 'os.chmod', 'os.symlink', 'os.link') or "
+            "(event == 'open' and args[2] & 3):\n"
+            "        print('attempted-write', file=sys.stderr)\n"
+            "sys.addaudithook(audit)\n"
+        )
+
+        def refused(candidate=root, extra_env=None, prefix=""):
+            encoded = json.dumps({**header, "releaseRoot": str(candidate)}).encode()
+            result = subprocess.run([sys.executable, "-B", "-c", audit + prefix + bootstrap],
+                                    input=struct.pack(">I", len(encoded)) + encoded + frame[4 + size:],
+                                    cwd=self.fixture.home, env={**os.environ, "HOME": str(self.fixture.home),
+                                                              **(extra_env or {})}, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b"")
+            self.assertNotIn(b"attempted-write", result.stderr)
+            self.assertFalse((root / "current").is_symlink())
+            self.assertFalse((root / ".pending.json").exists())
+
+        for candidate in (self.fixture.home, self.fixture.home.parent, root / "absent",
+                          str(root) + "/", str(root) + "/./child", str(root) + "//child"):
+            with self.subTest(candidate=candidate):
+                refused(candidate)
+        for mode in (0o750, 0o707, 0o770, 0o1700):
+            with self.subTest(mode=oct(mode)):
+                root.chmod(mode)
+                refused()
+        root.chmod(0o700)
+        refused(prefix="import os\nos.geteuid = lambda: -1\n")
+        for name in (".ssh", ".gnupg", ".config", ".cache", ".local/bin", ".local/share", ".local/state"):
+            with self.subTest(protected=name):
+                candidate = self.fixture.home / name / "app"
+                candidate.mkdir(mode=0o700, parents=True)
+                refused(candidate)
+        for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+                    "XDG_RUNTIME_DIR", "ORBIT_ARTIFACT_CACHE", "GIT_WORK_TREE"):
+            with self.subTest(variable=key):
+                refused(extra_env={key: str(root / "protected")})
+                refused(extra_env={key: str(root.parent)})
+        for key in ("XDG_CONFIG_DIRS", "XDG_DATA_DIRS"):
+            with self.subTest(variable=key):
+                refused(extra_env={key: f"/unrelated:{root.parent}"})
+        checkout = root.parent / ".git"
+        checkout.mkdir()
+        refused()
+        checkout.rmdir()
+        (root / ".git").write_text("gitdir: elsewhere")
+        refused()
+        (root / ".git").unlink()
+        link = root.parent / "link"
+        link.symlink_to(root, target_is_directory=True)
+        refused(link)
+        (root / "child").mkdir(mode=0o700)
+        refused(link / "child")
+        (root / "child").rmdir()
+        marker = root / ".orbit-loom-root"
+        marker.write_text("orbit-loom-lab:staging\n")
+        marker.chmod(0o400)
+        refused()
+        marker.chmod(0o600)
+        marker.write_text("orbit-loom-lab:qa\n")
+        marker.chmod(0o644)
+        refused()
+        marker.unlink()
+        marker.mkdir()
+        refused()
+        marker.rmdir()
+        marker.symlink_to(self.fixture.base / "absent")
+        refused()
+        marker.unlink()
+        os.mkfifo(marker)
+        refused()
+        marker.unlink()
+        marker.write_text("orbit-loom-lab:qa\n")
+        marker.chmod(0o400)
+        for name in ("releases", ".staging", ".verified"):
+            with self.subTest(control=name):
+                control = root / name
+                control.symlink_to(self.fixture.cache, target_is_directory=True)
+                refused()
+                control.unlink()
+                control.mkdir(mode=0o750)
+                control.chmod(0o750)
+                refused()
+                control.rmdir()
+        marker.unlink()
+        (root / "unrelated").write_text("keep")
+        refused()
+        marker.write_text("orbit-loom-lab:qa\n")
+        marker.chmod(0o400)
+        refused()
+        self.assertEqual((root / "unrelated").read_text(), "keep")
 
 
 def load_tests(loader, tests, pattern):

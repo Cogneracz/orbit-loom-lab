@@ -178,6 +178,24 @@ EVIDENCE acceptance-test: tests/test_deploy.py
 ### Requirement: REQ-020 — Enrolled SSH delivery without connection leakage
 WHERE an operator profile supplies sshTarget, release actions SHALL use the already-enrolled alias with strict host checking, batch mode and no agent forwarding while preserving local and destination artifact verification and release-root containment.
 
+#### Scenario: Remote root spelling is independent of the operator filesystem
+- **GIVEN** a valid SSH alias and a canonical absolute POSIX releaseRoot whose prefix is a symlink or protected local directory on the operator computer
+- **WHEN** settings are resolved
+- **THEN** the remote spelling is preserved without local filesystem inspection, while local HOME/configuration/cache validation remains enforced and unsafe path spellings or supplied invalid aliases are refused
+EVIDENCE acceptance-test: tests/test_context.py
+
+#### Scenario: A preprovisioned private login descendant can host a release
+- **GIVEN** a destination directory strictly beneath login HOME and CWD, owned by the effective user with mode 0700, empty and free of symlink components
+- **WHEN** activation, separate verification, a second activation and verified rollback run
+- **THEN** the directory enrolls for its environment, both immutable releases remain verified and rollback selects the first release through the existing operator-side served-byte proof
+EVIDENCE acceptance-test: tests/test_remote.py
+
+#### Scenario: A login descendant does not bypass destination admission
+- **GIVEN** a root equal to or above HOME/CWD, a missing descendant, a protected boundary overlap, a symlink, unsafe ownership/permissions, an incompatible marker or unrelated contents
+- **WHEN** the destination bootstrap receives the release request
+- **THEN** it refuses before filesystem mutation and emits no healthy result or new current/pending pointer
+EVIDENCE acceptance-test: tests/test_remote.py
+
 #### Scenario: Remote activation requires local and target digest checks
 - **GIVEN** a valid private staging profile with a safe enrolled alias and a locally digest-verified artifact
 - **WHEN** the SSH transport executes against a local process double

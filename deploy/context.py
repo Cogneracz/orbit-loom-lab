@@ -3,13 +3,14 @@
 from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 from urllib.parse import urlsplit
 
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 ENVIRONMENT = re.compile(r"orbit-loom-lab:(?:qa|staging)\Z")
+ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 
 
 @dataclass(frozen=True)
@@ -29,7 +30,7 @@ class Context:
 
 @dataclass(frozen=True)
 class Settings:
-    release_root: Path
+    release_root: Path | PurePosixPath
     artifact_cache: Path
     public_url: str
     ssh_target: str | None = None
@@ -66,6 +67,20 @@ def _absolute_unlinked(value):
     return path
 
 
+def validate_ssh_target(value):
+    if not isinstance(value, str) or not ALIAS.fullmatch(value) or len(value) > 128:
+        raise ValueError("unsafe SSH alias")
+    return value
+
+
+def _remote_root(value):
+    path = PurePosixPath(value)
+    if (path.anchor != "/" or str(path) != value or value == "/" or ".." in path.parts
+            or "\\" in value or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in value)):
+        raise ValueError("unsafe remote release root")
+    return path
+
+
 def load_settings(context, environ):
     names = {"releaseRoot": "ORBIT_RELEASE_ROOT", "artifactCache": "ORBIT_ARTIFACT_CACHE", "publicUrl": "ORBIT_PUBLIC_URL"}
     values = {key: environ.get(variable) for key, variable in names.items()}
@@ -80,25 +95,26 @@ def load_settings(context, environ):
             raise ValueError("invalid private configuration")
         for key in names:
             values[key] = values[key] if values[key] is not None else private.get(key)
-        ssh_target = private.get("sshTarget")
+        ssh_target = validate_ssh_target(private["sshTarget"]) if "sshTarget" in private else None
     else:
         ssh_target = None
     if not all(isinstance(value, str) and value for value in values.values()):
         raise ValueError("missing operator setting")
-    root = _absolute_unlinked(values["releaseRoot"])
     cache = _absolute_unlinked(values["artifactCache"])
-    for excluded in (home, config_directory, cache, Path.cwd().resolve()):
-        if root == excluded or root in excluded.parents or excluded in root.parents:
-            raise ValueError("release root overlaps another boundary")
-    if root.exists() and (not root.is_dir() or (any(root.iterdir()) and not (root / ".orbit-loom-root").is_file())):
-        raise ValueError("release root is not dedicated")
-    if root.exists() and (root.stat().st_uid != os.geteuid() or root.stat().st_mode & 0o022):
-        raise ValueError("release root ownership is unsafe")
+    if ssh_target is not None:
+        root = _remote_root(values["releaseRoot"])
+    else:
+        root = _absolute_unlinked(values["releaseRoot"])
+        for excluded in (home, config_directory, cache, Path.cwd().resolve()):
+            if root == excluded or root in excluded.parents or excluded in root.parents:
+                raise ValueError("release root overlaps another boundary")
+        if root.exists() and (not root.is_dir() or (any(root.iterdir()) and not (root / ".orbit-loom-root").is_file())):
+            raise ValueError("release root is not dedicated")
+        if root.exists() and (root.stat().st_uid != os.geteuid() or root.stat().st_mode & 0o022):
+            raise ValueError("release root ownership is unsafe")
     parsed = urlsplit(values["publicUrl"])
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError("invalid public URL")
     if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
         raise ValueError("public URL requires HTTPS")
-    if ssh_target is not None and not isinstance(ssh_target, str):
-        raise ValueError("invalid SSH target")
     return Settings(root, cache, values["publicUrl"], ssh_target)

@@ -3,17 +3,15 @@
 import base64
 import json
 from pathlib import Path
-import re
 import shlex
 import struct
 import subprocess
 import tempfile
 
 from deploy.archive import copy_verified_cache, inspect_extract
-from deploy.context import Context
+from deploy.context import Context, validate_ssh_target
 from deploy.http_verify import verify_http
 
-ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 MODULES = ("archive.py", "context.py", "http_verify.py", "release.py")
 
 
@@ -52,8 +50,7 @@ def _prove(settings, context, archive, directory):
 
 
 def run_remote(action, context, settings):
-    if not settings.ssh_target or not ALIAS.fullmatch(settings.ssh_target) or len(settings.ssh_target) > 128:
-        raise ValueError("unsafe SSH alias")
+    validate_ssh_target(settings.ssh_target)
     cache = settings.artifact_cache / (context.digest + ".tar.gz")
     source = Path(__file__).parent
     modules = {name: (source / name).read_bytes() for name in MODULES}
