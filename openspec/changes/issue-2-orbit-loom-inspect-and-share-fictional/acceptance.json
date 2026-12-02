@@ -1,0 +1,159 @@
+{
+  "jobId": "oR-Tt47BwN3c",
+  "subject": {
+    "kind": "github_issue",
+    "repository": "Cogneracz/orbit-loom-lab",
+    "issueNumber": 2,
+    "title": "Orbit Loom — inspect and share fictional planetary transits",
+    "url": "https://github.com/Cogneracz/orbit-loom-lab/issues/2"
+  },
+  "requirements": [
+    {
+      "id": "REQ-001",
+      "text": "Paused identified exhibit",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-002",
+      "text": "Direct and accessible instant selection",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-003",
+      "text": "Synchronized deterministic scene",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-004",
+      "text": "Selectable comparison instants",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-005",
+      "text": "Foreground union coverage",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-006",
+      "text": "Two documented fictional presets",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-007",
+      "text": "Resolved shareable state and history",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-008",
+      "text": "Narrow layout and reduced motion",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-009",
+      "text": "Real Go WebAssembly with explicit failure",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-010",
+      "text": "Relative static hosting",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-011",
+      "text": "Reproducible build and verification guide",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-012",
+      "text": "Public fictional experience",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-013",
+      "text": "Deterministic revision-bound archive",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-014",
+      "text": "Rivet QA and staging delivery contract",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-015",
+      "text": "Validated operator context",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-016",
+      "text": "Bounded safe archive admission",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-017",
+      "text": "Verified atomic activation",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-018",
+      "text": "Served-byte verification and strict runtime JSON",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-019",
+      "text": "Previously verified immutable rollback",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-020",
+      "text": "Enrolled SSH delivery without connection leakage",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    },
+    {
+      "id": "REQ-021",
+      "text": "Exact-source native Temper release gate",
+      "status": "pending",
+      "source": "openspec",
+      "updatedAt": 1796226716106
+    }
+  ]
+}
