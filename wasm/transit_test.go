@@ -74,8 +74,16 @@ func TestUnionFixturesAgainstAnalyticArea(t *testing.T) {
 	}
 }
 
-// Covers REQ-005, AC-006. Three equal unit disks form an equilateral triangle.
+// Covers REQ-003, REQ-005, AC-004, AC-006. Three unit disks have equilateral centers.
 func TestTripleDiskCoverageAgainstAnalyticArea(t *testing.T) {
+	near := math.Sqrt(3) - 0.0001
+	theta := 2*math.Acos(near/2) - math.Pi/3
+	chord := 2 * math.Sin(theta/2)
+	// The triple intersection is a triangle plus three unit-circle segments.
+	triple := math.Sqrt(3)*chord*chord/4 + 3*(theta-math.Sin(theta))/2
+	boundary := math.Sqrt(3)
+	outside := boundary + 0.0001
+	grazing := 2 - 0.0001
 	cases := []struct {
 		name          string
 		first, second Orbit
@@ -83,14 +91,31 @@ func TestTripleDiskCoverageAgainstAnalyticArea(t *testing.T) {
 	}{
 		{"shared overlap clipped by star", Orbit{2, 12, 0, 0, 1}, Orbit{1, 12, 0, 1, 1}, 100 * (1.0/6 + math.Sqrt(3)/(2*math.Pi))},
 		{"pairwise overlap outside star", Orbit{3.6, 12, 0, 0, 1}, Orbit{1.8, 12, 0, 1.8, 1}, 100 * (1 - 2*overlap(1, 1, 1.8)/math.Pi)},
+		{"shrinking triple intersection", Orbit{2 * near, 12, 0, 0, 1}, Orbit{near, 12, 0, near, 1}, 100 * (1 - (2*overlap(1, 1, near)-triple)/math.Pi)},
+		{"triple intersection at one point", Orbit{2 * boundary, 12, 0, 0, 1}, Orbit{boundary, 12, 0, boundary, 1}, 100 * (1 - 2*overlap(1, 1, boundary)/math.Pi)},
+		{"just outside triple intersection", Orbit{2 * outside, 12, 0, 0, 1}, Orbit{outside, 12, 0, outside, 1}, 100 * (1 - 2*overlap(1, 1, outside)/math.Pi)},
+		{"near external tangency", Orbit{2 * grazing, 12, 0, 0, 1}, Orbit{grazing, 12, 0, grazing, 1}, 100 * (1 - 2*overlap(1, 1, grazing)/math.Pi)},
 	}
 	for _, item := range cases {
 		t.Run(item.name, func(t *testing.T) {
-			for _, orbits := range [][]Orbit{{item.first, item.second}, {item.second, item.first}} {
-				scene, err := Compute(Request{Time: 1, Orbits: orbits})
-				if err != nil || math.Abs(scene.Light-item.light) > 0.001 {
-					t.Fatalf("got %v, want %v: %v", scene.Light, item.light, err)
-				}
+			request := Request{Time: 1, Orbits: []Orbit{item.first, item.second}}
+			scene, err := Compute(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if math.IsNaN(scene.Light) || math.IsInf(scene.Light, 0) || scene.Light < 0 || scene.Light > 100 || math.Abs(scene.Light-item.light) > 0.001 {
+				t.Fatalf("got %v, want %v within 0.001 percentage point", scene.Light, item.light)
+			}
+			if scene.Planets[0].State != "crossing" || scene.Planets[1].State != "crossing" {
+				t.Fatalf("expected two foreground crossings: %+v", scene.Planets)
+			}
+			again, err := Compute(request)
+			if err != nil || again.Light != scene.Light || again.Planets[0] != scene.Planets[0] || again.Planets[1] != scene.Planets[1] {
+				t.Fatalf("repeated scene differs: %+v %v", again, err)
+			}
+			reversed, err := Compute(Request{Time: 1, Orbits: []Orbit{item.second, item.first}})
+			if err != nil || reversed.Light != scene.Light || reversed.Planets[0] != scene.Planets[1] || reversed.Planets[1] != scene.Planets[0] {
+				t.Fatalf("planet order changed the result: %+v %v", reversed, err)
 			}
 		})
 	}

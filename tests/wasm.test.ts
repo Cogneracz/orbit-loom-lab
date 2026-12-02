@@ -20,8 +20,20 @@ test('real compiled Go bridge computes scenes and survives invalid requests', as
   const crossing = JSON.parse(bridge(JSON.stringify({ time: 0, orbits })));
   assert.equal(crossing.scene.planets[0].state, 'crossing');
   assert.ok(crossing.scene.light < 100);
-  assert.ok(JSON.parse(bridge('{')).error);
-  assert.ok(JSON.parse(bridge(JSON.stringify({ time: 0, orbits: [{}] }))).error);
+  for (const input of ['{', '{}', JSON.stringify({ time: 0, orbits: [{}] }), JSON.stringify({ time: 0, orbits: [{}, {}] }), JSON.stringify({ time: 0, orbits: [{ ...orbits[0], period: 0 }, orbits[1]] })]) {
+    const refused = JSON.parse(bridge(input));
+    assert.equal(typeof refused.error, 'string');
+    assert.ok(refused.error);
+    assert.equal(refused.scene, undefined);
+  }
   const clear = JSON.parse(bridge(JSON.stringify({ time: 3, orbits })));
   assert.equal(clear.scene.light, 100);
+  const tripleRequest = JSON.stringify({ time: 1, orbits: [
+    { axis: 2, period: 12, epoch: 0, impact: 0, radius: 1 },
+    { axis: 1, period: 12, epoch: 0, impact: 1, radius: 1 }
+  ] });
+  const triple = JSON.parse(bridge(tripleRequest));
+  assert.ok(Math.abs(triple.scene.light - 100 * (1 / 6 + Math.sqrt(3) / (2 * Math.PI))) <= 0.001);
+  assert.deepEqual(triple.scene.planets.map((planet: { state: string }) => planet.state), ['crossing', 'crossing']);
+  assert.deepEqual(JSON.parse(bridge(tripleRequest)), triple);
 });

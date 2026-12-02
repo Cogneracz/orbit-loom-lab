@@ -93,7 +93,13 @@ EVIDENCE acceptance-test: wasm/transit_test.go
 #### Scenario: Partial and contained overlaps match analytic fixtures
 - **GIVEN** fixtures for partial star overlap, disjoint foreground disks, containment and partial planet overlap
 - **WHEN** the kernel calculates light for each fixture
-- **THEN** the result matches independent circle-lens or higher-resolution reference coverage within 0.001 percentage point and never leaves [0,100]
+- **THEN** the result matches independent analytic coverage within 0.001 percentage point and never leaves [0,100]
+EVIDENCE acceptance-test: wasm/transit_test.go
+
+#### Scenario: Shared overlap is clipped by the star near geometric boundaries
+- **GIVEN** three unit disks whose centers form equilateral triangles, including side 1, near the disappearance of their triple intersection and near external tangency
+- **WHEN** the kernel calculates both foreground planet orders and repeats each request
+- **THEN** light matches analytic inclusion-exclusion within 0.001 percentage point, stays finite in [0,100], and is identical across repeated requests and planet order
 EVIDENCE acceptance-test: wasm/transit_test.go
 
 ### Requirement: REQ-006 — Two documented fictional presets
