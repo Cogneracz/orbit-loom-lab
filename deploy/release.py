@@ -1,0 +1,246 @@
+"""One local activation, HTTP verification and verified rollback policy."""
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from deploy.archive import MAX_COMPRESSED, inspect_extract, sha256_file
+from deploy.context import load_context, load_settings
+from deploy.http_verify import verify_http
+
+
+def _record(path, value):
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o400)
+    with os.fdopen(fd, "w") as output:
+        json.dump(value, output, sort_keys=True, separators=(",", ":"))
+        output.write("\n")
+
+
+def _prepare_root(settings, context):
+    root = settings.release_root
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.stat().st_uid != os.geteuid() or root.stat().st_mode & 0o022:
+        raise ValueError("release root ownership is unsafe")
+    marker = root / ".orbit-loom-root"
+    if marker.exists():
+        if marker.is_symlink() or marker.read_text() != context.environment_id + "\n":
+            raise ValueError("foreign release root")
+    elif any(root.iterdir()):
+        raise ValueError("unmarked release root")
+    else:
+        marker.write_text(context.environment_id + "\n")
+        marker.chmod(0o400)
+    for name in ("releases", ".staging", ".verified"):
+        directory = root / name
+        if directory.is_symlink():
+            raise ValueError("symlink release directory")
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if not directory.is_dir():
+            raise ValueError("invalid release directory")
+        if directory.stat().st_uid != os.geteuid() or directory.stat().st_mode & 0o077:
+            raise ValueError("release directory is not private")
+    return root
+
+
+def _pointer(root):
+    pointer = root / "current"
+    if not pointer.exists() and not pointer.is_symlink():
+        return None
+    if not pointer.is_symlink():
+        raise ValueError("unowned current pointer")
+    target = os.readlink(pointer)
+    match = re.fullmatch(r"releases/([0-9a-f]{64})/site", target)
+    if not match or not (root / target).is_dir():
+        raise ValueError("invalid current pointer")
+    return match.group(1)
+
+
+def _select(root, digest):
+    temporary = root / (".current-" + secrets.token_hex(12))
+    try:
+        temporary.symlink_to(f"releases/{digest}/site")
+        os.replace(temporary, root / "current")
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _candidate_archive(settings, context, stage):
+    cache = settings.artifact_cache / (context.digest + ".tar.gz")
+    fd = os.open(cache, os.O_RDONLY | os.O_NOFOLLOW)
+    digest = hashlib.sha256()
+    copied = 0
+    with os.fdopen(fd, "rb") as source, (stage / "artifact.tar.gz").open("xb") as output:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise ValueError("cache entry is not a regular file")
+        while chunk := source.read(1024 * 1024):
+            copied += len(chunk)
+            if copied > MAX_COMPRESSED:
+                raise ValueError("compressed artifact exceeds limit")
+            digest.update(chunk)
+            output.write(chunk)
+    if digest.hexdigest() != context.digest:
+        raise ValueError("cache artifact digest mismatch")
+    return stage / "artifact.tar.gz"
+
+
+def _retained(root, context, require_verified=False):
+    directory = root / "releases" / context.digest
+    if not directory.is_dir() or directory.is_symlink():
+        raise ValueError("release is not retained")
+    if any((directory / name).is_symlink() for name in ("site", "inventory.json", "artifact.tar.gz")):
+        raise ValueError("retained release contains a link")
+    stored = json.loads((directory / "inventory.json").read_text())
+    if stored.get("identity") != context.identity:
+        raise ValueError("retained identity mismatch")
+    if sha256_file(directory / "artifact.tar.gz") != context.digest:
+        raise ValueError("retained archive changed")
+    inventory = stored["files"]
+    entries = list((directory / "site").rglob("*"))
+    if (directory / "site").stat().st_mode & 0o777 != 0o500:
+        raise ValueError("retained site directory changed")
+    if any(path.is_symlink() for path in entries):
+        raise ValueError("retained release contains a link")
+    directories = sorted(path.relative_to(directory / "site").as_posix() for path in entries if path.is_dir())
+    if stored.get("directories") != directories or any(path.stat().st_mode & 0o777 != 0o500 for path in entries if path.is_dir()):
+        raise ValueError("retained directory changed")
+    if not isinstance(inventory, dict) or set(inventory) != {path.relative_to(directory / "site").as_posix() for path in entries if path.is_file()} - {"release.json"}:
+        raise ValueError("retained inventory changed")
+    for name, digest in inventory.items():
+        file = directory / "site" / name
+        if file.stat().st_mode & 0o777 != 0o400 or sha256_file(file) != digest:
+            raise ValueError("retained file changed")
+    if json.loads((directory / "site" / "release.json").read_text()) != context.identity:
+        raise ValueError("retained release metadata changed")
+    if require_verified:
+        record = root / ".verified" / (context.digest + ".json")
+        if record.is_symlink() or not record.is_file() or json.loads(record.read_text()) != stored:
+            raise ValueError("release was not previously verified")
+    return directory / "site", inventory, stored
+
+
+def _context_for_digest(root, digest):
+    from deploy.context import Context
+    identity = json.loads((root / "releases" / digest / "inventory.json").read_text())["identity"]
+    return Context(identity["environmentId"], "retained", identity["sourceRevision"], identity["artifact"]["reference"], digest)
+
+
+def _activate(root, settings, context):
+    previous = _pointer(root)
+    if previous is not None:
+        _retained(root, _context_for_digest(root, previous), require_verified=True)
+    destination = root / "releases" / context.digest
+    if not destination.exists():
+        stage = Path(tempfile.mkdtemp(dir=root / ".staging", prefix="candidate-"))
+        try:
+            archive = _candidate_archive(settings, context, stage)
+            inventory = inspect_extract(archive, context.digest, context.source_revision, stage / "site")
+            _record(stage / "site" / "release.json", context.identity)
+            directories = sorted(path.relative_to(stage / "site").as_posix() for path in (stage / "site").rglob("*") if path.is_dir())
+            _record(stage / "inventory.json", {"identity": context.identity, "files": inventory, "directories": directories})
+            for path in (stage / "site").rglob("*"):
+                path.chmod(0o500 if path.is_dir() else 0o400)
+            (stage / "site").chmod(0o500)
+            archive.chmod(0o400)
+            (stage / "inventory.json").chmod(0o400)
+            os.replace(stage, destination)
+        finally:
+            if stage.exists():
+                import shutil
+                shutil.rmtree(stage)
+    site, inventory, stored = _retained(root, context)
+    _select(root, context.digest)
+    try:
+        result = verify_http(settings, context, site, inventory)
+        record = root / ".verified" / (context.digest + ".json")
+        if not record.exists():
+            _record(record, stored)
+        elif json.loads(record.read_text()) != stored:
+            raise ValueError("verification record changed")
+        return result
+    except Exception:
+        if previous is None:
+            if _pointer(root) == context.digest:
+                (root / "current").unlink()
+        else:
+            _select(root, previous)
+            prior = _context_for_digest(root, previous)
+            prior_site, prior_inventory, _ = _retained(root, prior, require_verified=True)
+            verify_http(settings, prior, prior_site, prior_inventory)
+        raise
+
+
+def _verify(root, settings, context):
+    if _pointer(root) != context.digest:
+        raise ValueError("requested release is not current")
+    site, inventory, stored = _retained(root, context)
+    result = verify_http(settings, context, site, inventory)
+    record = root / ".verified" / (context.digest + ".json")
+    if not record.exists():
+        _record(record, stored)
+    elif json.loads(record.read_text()) != stored:
+        raise ValueError("verification record changed")
+    return result
+
+
+def _rollback(root, settings, context):
+    previous = _pointer(root)
+    site, inventory, _ = _retained(root, context, require_verified=True)
+    if previous is not None and previous != context.digest:
+        _retained(root, _context_for_digest(root, previous), require_verified=True)
+    _select(root, context.digest)
+    try:
+        return verify_http(settings, context, site, inventory)
+    except Exception:
+        if previous is None:
+            if _pointer(root) == context.digest:
+                (root / "current").unlink()
+        else:
+            _select(root, previous)
+            prior = _context_for_digest(root, previous)
+            prior_site, prior_inventory, _ = _retained(root, prior, require_verified=True)
+            verify_http(settings, prior, prior_site, prior_inventory)
+        raise
+
+
+def run(action, context, settings):
+    if action != "activate" and not (settings.release_root / ".orbit-loom-root").is_file():
+        raise ValueError("release root is not initialized")
+    root = _prepare_root(settings, context)
+    lock = os.open(root / ".writer.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return {"activate": _activate, "verify": _verify, "rollback": _rollback}[action](root, settings, context)
+    finally:
+        os.close(lock)
+
+
+def main():
+    try:
+        action = sys.argv[1]
+        if action not in ("activate", "verify", "rollback"):
+            raise ValueError("unsupported release action")
+        context = load_context(os.environ)
+        settings = load_settings(context, os.environ)
+        if settings.ssh_target:
+            from deploy.remote import run_remote
+            result = run_remote(action, context, settings)
+        else:
+            result = run(action, context, settings)
+        print(json.dumps(result, sort_keys=True, separators=(",", ":")))
+    except Exception as error:
+        print(f"release failed: {type(error).__name__}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

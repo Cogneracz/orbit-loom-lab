@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "rivet.deploy.v1",
+  "artifactKind": "file",
+  "migration": "none",
+  "actions": {
+    "deploy": { "path": "deploy/activate.sh" },
+    "verify": { "path": "deploy/verify.sh" },
+    "rollback": { "path": "deploy/rollback.sh" }
+  },
+  "environments": {
+    "qa": { "server": "orbit-loom-qa" },
+    "staging": { "server": "orbit-loom-stage" }
+  },
+  "temper": {
+    "projectId": "LYd1u83oV7BB",
+    "profile": "release",
+    "requiredCriteria": ["orbit-route"],
+    "postDeploy": false
+  },
+  "passEnvironment": ["ORBIT_RELEASE_ROOT", "ORBIT_ARTIFACT_CACHE", "ORBIT_PUBLIC_URL"]
+}

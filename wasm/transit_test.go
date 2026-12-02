@@ -1,0 +1,102 @@
+package main
+
+import (
+	"math"
+	"testing"
+)
+
+func fixture(time float64) Request {
+	return Request{Time: time, Orbits: []Orbit{
+		{Axis: 3, Period: 12, Epoch: 0, Impact: 0.12, Radius: 0.22},
+		{Axis: 4, Period: 18, Epoch: 0.2, Impact: 0.20, Radius: 0.15},
+	}}
+}
+
+// Covers REQ-003, REQ-005, AC-004, AC-006.
+func TestCrossingClearAndRepeatability(t *testing.T) {
+	crossing, err := Compute(fixture(0))
+	if err != nil || crossing.Planets[0].State != "crossing" || crossing.Light >= 100 {
+		t.Fatalf("crossing: %+v %v", crossing, err)
+	}
+	clear, err := Compute(fixture(3))
+	if err != nil || clear.Planets[0].State != "clear" || clear.Planets[1].State != "clear" || clear.Light != 100 {
+		t.Fatalf("clear: %+v %v", clear, err)
+	}
+	again, _ := Compute(fixture(0))
+	if again.Light != crossing.Light || again.Planets[0] != crossing.Planets[0] {
+		t.Fatal("scene changed across identical requests")
+	}
+}
+
+// Covers REQ-005, AC-006.
+func TestIdenticalForegroundDisksCountOnce(t *testing.T) {
+	orbit := Orbit{Axis: 3, Period: 12, Epoch: 0, Impact: 0, Radius: 0.2}
+	scene, err := Compute(Request{Time: 0, Orbits: []Orbit{orbit, orbit}})
+	if err != nil || math.Abs(scene.Light-96) > 0.001 {
+		t.Fatalf("union coverage: %+v %v", scene, err)
+	}
+}
+
+func overlap(r1, r2, distance float64) float64 {
+	if distance >= r1+r2 {
+		return 0
+	}
+	if distance <= math.Abs(r1-r2) {
+		return math.Pi * math.Min(r1, r2) * math.Min(r1, r2)
+	}
+	a := r1 * r1 * math.Acos((distance*distance+r1*r1-r2*r2)/(2*distance*r1))
+	b := r2 * r2 * math.Acos((distance*distance+r2*r2-r1*r1)/(2*distance*r2))
+	c := 0.5 * math.Sqrt((-distance+r1+r2)*(distance+r1-r2)*(distance-r1+r2)*(distance+r1+r2))
+	return a + b - c
+}
+
+// Covers REQ-005, AC-006. Expected areas use the independent circle-lens formula.
+func TestUnionFixturesAgainstAnalyticArea(t *testing.T) {
+	cases := []struct {
+		name          string
+		first, second Orbit
+		area          float64
+	}{
+		{"contained", Orbit{3, 12, 0, 0, 0.3}, Orbit{3, 12, 0, 0, 0.1}, math.Pi * 0.3 * 0.3},
+		{"disjoint", Orbit{3, 12, 0, -0.5, 0.2}, Orbit{3, 12, 0, 0.5, 0.2}, 2 * math.Pi * 0.2 * 0.2},
+		{"overlap", Orbit{3, 12, 0, 0, 0.2}, Orbit{3, 12, 0, 0.2, 0.2}, 2*math.Pi*0.2*0.2 - overlap(0.2, 0.2, 0.2)},
+		{"star edge", Orbit{3, 12, 0, 0.9, 0.2}, Orbit{3, 12, 0, 2, 0.1}, overlap(1, 0.2, 0.9)},
+		{"covering", Orbit{3, 12, 0, 0, 2}, Orbit{3, 12, 0, 3, 0.1}, math.Pi},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			scene, err := Compute(Request{Time: 0, Orbits: []Orbit{item.first, item.second}})
+			expected := 100 * (1 - item.area/math.Pi)
+			if err != nil || math.Abs(scene.Light-expected) > 0.001 || scene.Light < 0 || scene.Light > 100 {
+				t.Fatalf("got %v, want %v: %v", scene.Light, expected, err)
+			}
+		})
+	}
+}
+
+// Covers REQ-005, AC-006.
+func TestBehindAndTangentAreClear(t *testing.T) {
+	orbit := Orbit{Axis: 3, Period: 12, Epoch: 0, Impact: 0, Radius: 0.2}
+	behind, _ := Compute(Request{Time: 6, Orbits: []Orbit{orbit, orbit}})
+	if behind.Light != 100 || behind.Planets[0].State != "clear" {
+		t.Fatalf("behind: %+v", behind)
+	}
+	tangent := Orbit{Axis: 1.2, Period: 12, Epoch: -3, Impact: 0, Radius: 0.2}
+	scene, _ := Compute(Request{Time: 0, Orbits: []Orbit{tangent, tangent}})
+	if scene.Light != 100 || scene.Planets[0].State != "clear" {
+		t.Fatalf("tangent: %+v", scene)
+	}
+}
+
+// Covers REQ-009, AC-013.
+func TestDecodeRequestRefusesMissingAndInvalidThenAcceptsValid(t *testing.T) {
+	for _, input := range []string{`{`, `{}`, `{"time":0,"orbits":[]}`, `{"time":0,"orbits":[{},{}]}`, `{"time":0,"orbits":[{"axis":0,"period":1,"epoch":0,"impact":0,"radius":1},{}]}`} {
+		if _, err := DecodeRequest([]byte(input)); err == nil {
+			t.Fatalf("accepted %s", input)
+		}
+	}
+	valid := `{"time":0,"orbits":[{"axis":3,"period":12,"epoch":0,"impact":0,"radius":0.2},{"axis":3,"period":12,"epoch":0,"impact":0,"radius":0.2}]}`
+	if _, err := DecodeRequest([]byte(valid)); err != nil {
+		t.Fatal(err)
+	}
+}

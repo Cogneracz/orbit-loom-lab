@@ -1,0 +1,251 @@
+"""Local release integration for REQ-014 through REQ-019 and REQ-021."""
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+from deploy.archive import package_site
+from deploy.context import load_context, load_settings
+from deploy.release import run
+
+
+class SiteHandler(BaseHTTPRequestHandler):
+    site_root = None
+    bad_digest = None
+    corrupt_file = None
+    wrong_mime = None
+    redirect_file = None
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if not path.startswith("/exhibit/orbit/"):
+            self.send_error(404)
+            return
+        file = self.site_root / "current" / path.removeprefix("/exhibit/orbit/")
+        if not file.is_file():
+            self.send_error(404)
+            return
+        current_digest = self.site_root.joinpath("current").readlink().parts[1]
+        name = path.removeprefix("/exhibit/orbit/")
+        if current_digest == self.bad_digest and name == self.redirect_file:
+            self.send_response(302)
+            self.send_header("Location", path)
+            self.end_headers()
+            return
+        data = file.read_bytes()
+        if current_digest == self.bad_digest and name == self.corrupt_file:
+            data += b"changed"
+        mime = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+        if file.suffix == ".js":
+            mime = "text/javascript"
+        if current_digest == self.bad_digest and name == self.wrong_mime:
+            mime = "application/octet-stream"
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, format, *args):
+        pass
+
+
+class DeployTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.base = Path(self.temporary.name).resolve()
+        self.root = self.base / "release"
+        self.cache = self.base / "cache"
+        self.cache.mkdir()
+        self.home = self.base / "home"
+        self.home.mkdir()
+        handler = type("FixtureHandler", (SiteHandler,), {"site_root": self.root})
+        self.handler = handler
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.url = f"http://127.0.0.1:{self.server.server_port}/exhibit/orbit/"
+
+    def identity(self, revision):
+        site = self.base / ("site-" + revision[0])
+        (site / "assets").mkdir(parents=True)
+        (site / "index.html").write_text('<script src="./assets/app.js"></script>')
+        (site / "assets/app.js").write_text("app=" + revision)
+        (site / "source.json").write_text(json.dumps({"sourceRevision": revision}))
+        (site / "wasm_exec.js").write_bytes(b"runtime")
+        (site / "transit.wasm").write_bytes(b"wasm")
+        temporary = self.base / (revision + ".tar.gz")
+        digest = package_site(site, temporary)
+        temporary.rename(self.cache / (digest + ".tar.gz"))
+        environ = {
+            "HOME": str(self.home),
+            "RIVET_ENVIRONMENT_ID": "orbit-loom-lab:qa",
+            "RIVET_DEPLOYMENT_ID": "fixture",
+            "RIVET_SOURCE_REVISION": revision,
+            "RIVET_ARTIFACT_KIND": "file",
+            "RIVET_ARTIFACT_REFERENCE": f"orbit-loom-{revision}.tar.gz",
+            "RIVET_ARTIFACT_DIGEST": "sha256:" + digest,
+            "ORBIT_RELEASE_ROOT": str(self.root),
+            "ORBIT_ARTIFACT_CACHE": str(self.cache),
+            "ORBIT_PUBLIC_URL": self.url,
+        }
+        return environ, digest
+
+    # Covers REQ-014, REQ-015, REQ-017, REQ-018, REQ-019.
+    def test_qa_contract_and_verified_A_B_A_rollback(self):
+        contract = json.loads(Path("deploy/rivet.json").read_text())
+        self.assertEqual(contract["schemaVersion"], "rivet.deploy.v1")
+        self.assertEqual(contract["temper"]["requiredCriteria"], ["orbit-route"])
+        first_env, first_digest = self.identity("a" * 40)
+        first = load_context(first_env)
+        settings = load_settings(first, first_env)
+        self.assertTrue(run("activate", first, settings)["healthy"])
+        self.assertEqual(run("verify", first, settings)["artifact"]["digest"], "sha256:" + first_digest)
+        second_env, second_digest = self.identity("b" * 40)
+        second = load_context(second_env)
+        self.assertTrue(run("activate", second, load_settings(second, second_env))["healthy"])
+        self.assertEqual((self.root / "current").readlink().as_posix(), f"releases/{second_digest}/site")
+        self.assertTrue(run("rollback", first, settings)["healthy"])
+        self.assertEqual((self.root / "current").readlink().as_posix(), f"releases/{first_digest}/site")
+
+    # Covers REQ-015.
+    def test_private_configuration_and_unsafe_identity(self):
+        environ, digest = self.identity("c" * 40)
+        config = self.home / ".config" / "orbit-loom" / "rivet"
+        config.mkdir(parents=True)
+        (config / "orbit-loom-lab:qa.json").write_text(json.dumps({
+            "releaseRoot": str(self.root), "artifactCache": str(self.cache), "publicUrl": self.url
+        }))
+        (config / "orbit-loom-lab:qa.json").chmod(0o600)
+        for key in ("ORBIT_RELEASE_ROOT", "ORBIT_ARTIFACT_CACHE", "ORBIT_PUBLIC_URL"):
+            del environ[key]
+        context = load_context(environ)
+        self.assertEqual(load_settings(context, environ).artifact_cache, self.cache)
+        environ["ORBIT_RELEASE_ROOT"] = str(self.root)
+        self.assertEqual(load_settings(context, environ).release_root, self.root)
+        environ["RIVET_ENVIRONMENT_ID"] = "orbit-loom-lab:../qa"
+        with self.assertRaisesRegex(ValueError, "environment"):
+            load_context(environ)
+        environ["RIVET_ENVIRONMENT_ID"] = "orbit-loom-lab:qa"
+        environ["RIVET_ARTIFACT_DIGEST"] = digest
+        self.assertEqual(load_context(environ).digest, digest)
+        for key, value in (("RIVET_ARTIFACT_KIND", "other"), ("RIVET_ARTIFACT_REFERENCE", "wrong.tar.gz"), ("RIVET_SOURCE_REVISION", "bad")):
+            invalid = {**environ, key: value}
+            with self.assertRaises(ValueError):
+                load_context(invalid)
+        private_file = config / "orbit-loom-lab:qa.json"
+        private_file.chmod(0o666)
+        with self.assertRaisesRegex(ValueError, "private configuration"):
+            load_settings(context, environ)
+
+    # Covers REQ-016, REQ-017, REQ-018, REQ-019.
+    def test_corrupt_candidate_and_retained_mutation_never_become_eligible(self):
+        first_env, first_digest = self.identity("d" * 40)
+        first = load_context(first_env)
+        settings = load_settings(first, first_env)
+        run("activate", first, settings)
+        second_env, second_digest = self.identity("e" * 40)
+        (self.cache / (second_digest + ".tar.gz")).write_bytes(b"corrupt")
+        second = load_context(second_env)
+        with self.assertRaisesRegex(ValueError, "digest"):
+            run("activate", second, load_settings(second, second_env))
+        self.assertEqual((self.root / "current").readlink().as_posix(), f"releases/{first_digest}/site")
+        self.assertFalse((self.root / ".verified" / (second_digest + ".json")).exists())
+        self.assertEqual(list((self.root / ".staging").iterdir()), [])
+        (self.root / "releases" / first_digest / "site" / "assets" / "app.js").chmod(0o600)
+        (self.root / "releases" / first_digest / "site" / "assets" / "app.js").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            run("verify", first, settings)
+
+    # Covers REQ-017, REQ-018, REQ-019.
+    def test_failed_first_deploy_removes_only_candidate_pointer(self):
+        environ, digest = self.identity("1" * 40)
+        context = load_context(environ)
+        self.handler.bad_digest = digest
+        self.handler.corrupt_file = "index.html"
+        with self.assertRaisesRegex(ValueError, "HTTP response"):
+            run("activate", context, load_settings(context, environ))
+        self.assertFalse((self.root / "current").is_symlink())
+        self.assertFalse((self.root / ".verified" / (digest + ".json")).exists())
+
+    # Covers REQ-017, REQ-018, REQ-019.
+    def test_stale_or_wrong_mime_candidate_restores_verified_previous(self):
+        first_env, first_digest = self.identity("2" * 40)
+        first = load_context(first_env)
+        run("activate", first, load_settings(first, first_env))
+        second_env, second_digest = self.identity("3" * 40)
+        second = load_context(second_env)
+        self.handler.bad_digest = second_digest
+        self.handler.wrong_mime = "transit.wasm"
+        with self.assertRaisesRegex(ValueError, "asset"):
+            run("activate", second, load_settings(second, second_env))
+        self.assertEqual((self.root / "current").readlink().as_posix(), f"releases/{first_digest}/site")
+        self.assertFalse((self.root / ".verified" / (second_digest + ".json")).exists())
+        self.handler.wrong_mime = None
+        self.handler.redirect_file = "release.json"
+        with self.assertRaises(Exception):
+            run("activate", second, load_settings(second, second_env))
+        self.assertEqual((self.root / "current").readlink().as_posix(), f"releases/{first_digest}/site")
+
+    # Covers REQ-014, REQ-018: executable entrypoints emit only strict runtime JSON.
+    def test_shell_activation_and_verification_print_strict_json(self):
+        environ, digest = self.identity("4" * 40)
+        for action in ("activate", "verify"):
+            result = subprocess.run([f"deploy/{action}.sh"], env={**os.environ, **environ}, capture_output=True, text=True, check=True)
+            value = json.loads(result.stdout)
+            self.assertEqual(set(value), {"schemaVersion", "environmentId", "sourceRevision", "artifact", "healthy"})
+            self.assertEqual(value["artifact"]["digest"], "sha256:" + digest)
+            self.assertEqual(value["healthy"], True)
+            self.assertEqual(result.stderr, "")
+
+    # Covers REQ-015, REQ-017, REQ-019.
+    def test_foreign_root_and_pointer_replace_failure_refuse(self):
+        environ, digest = self.identity("5" * 40)
+        context = load_context(environ)
+        settings = load_settings(context, environ)
+        self.root.mkdir()
+        (self.root / ".orbit-loom-root").write_text("foreign\n")
+        with self.assertRaisesRegex(ValueError, "foreign"):
+            run("activate", context, settings)
+        (self.root / ".orbit-loom-root").write_text("orbit-loom-lab:qa\n")
+        import os as system_os
+        original_replace = system_os.replace
+
+        def fail_pointer(source, destination):
+            if Path(destination) == self.root / "current":
+                raise OSError("atomic replacement failed")
+            return original_replace(source, destination)
+
+        with patch("deploy.release.os.replace", side_effect=fail_pointer):
+            with self.assertRaisesRegex(OSError, "atomic replacement"):
+                run("activate", context, settings)
+        self.assertFalse((self.root / "current").is_symlink())
+        self.assertFalse((self.root / ".verified" / (digest + ".json")).exists())
+
+    # Covers REQ-017, REQ-018.
+    def test_writer_and_unreachable_http_refuse_healthy_result(self):
+        environ, digest = self.identity("6" * 40)
+        context = load_context(environ)
+        settings = load_settings(context, environ)
+        run("activate", context, settings)
+        with patch("deploy.release.fcntl.flock", side_effect=BlockingIOError):
+            with self.assertRaises(BlockingIOError):
+                run("verify", context, settings)
+        from dataclasses import replace
+        with self.assertRaises(Exception):
+            run("verify", context, replace(settings, public_url="http://127.0.0.1:1/exhibit/orbit/"))
+        self.assertEqual((self.root / "current").readlink().parts[1], digest)
+
+
+if __name__ == "__main__":
+    unittest.main()

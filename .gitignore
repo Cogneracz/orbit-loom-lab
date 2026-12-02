@@ -1,0 +1,7 @@
+node_modules/
+dist/
+public/
+test-results/
+playwright-report/
+*.tar.gz
+__pycache__/

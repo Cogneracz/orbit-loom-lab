@@ -1,0 +1,21 @@
+[
+  {
+    "id": "orbit-route",
+    "text": "Selecting the clear comparison instant updates the paused fictional transit reading.",
+    "surface": "web",
+    "priority": "must",
+    "testability": "executable",
+    "oracle": {
+      "kind": "browser_flow",
+      "value": {
+        "steps": [
+          { "kind": "navigate", "args": { "url": "/exhibit/orbit/?preset=ember-reach&time=0" } },
+          { "kind": "wait_for_element", "args": { "selector": "#clear-instant:enabled" } },
+          { "kind": "click", "args": { "selector": "#clear-instant" } },
+          { "kind": "assert_text", "args": { "selector": "#instant", "text": "Instant: 3", "op": "equals" } },
+          { "kind": "assert_text", "args": { "selector": "#light", "text": "Relative light: 100%", "op": "equals" } }
+        ]
+      }
+    }
+  }
+]

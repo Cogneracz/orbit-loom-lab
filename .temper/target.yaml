@@ -1,0 +1,9 @@
+installCommand: npm ci
+buildCommand: npm run build
+backend:
+  command: node scripts/serve.mjs
+  readyPath: /healthz
+frontend:
+  disabled: true
+database:
+  disabled: true

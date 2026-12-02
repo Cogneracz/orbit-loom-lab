@@ -1,2 +1,36 @@
-# orbit-loom-lab
-An interactive transit planner for a fictional planetary system.
+# Orbit Loom
+
+Orbit Loom is a static, account-free exhibit of two fictional planetary systems. Choose a system and instant, compare its known crossing and clear instant, or copy the browser address to share the exact view. The circular-orbit and uniform-light models are illustrations, not astronomical measurements.
+
+## Pinned toolchain and build
+
+Use Node 24.18.0, npm 11.19.0, Go 1.26.4, and CPython 3.14.6 with zlib 1.2.12. Dependencies are locked in `package-lock.json`; the Go source uses only the standard library. Run from a clean checkout of the exact approved revision:
+
+```sh
+npm ci
+npm run lint
+go test ./wasm
+npm run test:state
+npm run build
+npm run test:wasm
+npm run test:browser
+npm run test:deploy
+npm test
+npm run reproduce
+```
+
+`npm run lint` is strict TypeScript checking. `npm test` runs the focused suites in build order. The reproducibility command removes generated output before each of two full builds, packages both through Python USTAR/gzip normalization and compares their full SHA-256 digests. Packaging refuses a dirty checkout or a built `source.json` that does not match Git HEAD. It prints the logical `orbit-loom-<40-hex-revision>.tar.gz` name and the separate full archive digest. The archive contains `source.json` with revision and toolchain inventory; activation adds `release.json` outside the hashed archive. A digest binds artifact bytes, not source authorization or a signature.
+
+For a manual local browser check, run `npm run serve` after building and open `http://127.0.0.1:4173/exhibit/orbit/`. The Vite build uses a relative base (`./`); the server publishes JS, runtime support, and Wasm below `/exhibit/orbit/`. The scene starts paused. Ember Reach has inclusive time range [-6, 6], default and known crossing 0, and clear comparison 3. Veil Harbor has range [0, 24], default and crossing 6, and clear comparison 10. Type 0.125 into the exact instant field to retain fractional precision. Unknown presets select Ember Reach; missing or malformed times use the resolved preset's default; finite out-of-range values clamp to the nearest bound. Slider input replaces the current history entry; explicit preset and comparison selections add entries. Back, Forward and a copied URL restore the resolved scene. A clear instant reads exactly 100% relative light; overlapping foreground planet disks count only once. The fixed 65,536-strip Go integration rounds to six decimal places and is checked against analytic circle lenses within 0.001 percentage point.
+
+The focused checks cover crossing, clear, both boundaries, malformed input, compiled Go/Wasm, keyboard and direct entry, a 360-pixel viewport, reduced motion, non-root hosting, and blocked module loading. The Playwright harness starts and stops its own loopback server. Visitors need no account, tracking, paid API, private data or non-static request.
+
+## Operator delivery
+
+`deploy/rivet.json` declares QA (`orbit-loom-lab:qa`, server alias `orbit-loom-qa`) and staging (`orbit-loom-lab:staging`, alias `orbit-loom-stage`) for a file artifact with no migration. Rivet supplies all six `RIVET_*` identity fields: environment ID, deployment ID, source revision, artifact kind, logical reference and full digest. Optional `ORBIT_RELEASE_ROOT`, `ORBIT_ARTIFACT_CACHE` and `ORBIT_PUBLIC_URL` values override their corresponding keys in the operator-owned JSON file at `~/.config/orbit-loom/rivet/<validated-environment-id>.json`. That private file may also provide an already enrolled `sshTarget` alias. Never put operator locations, hosts, credentials or URLs in this repository.
+
+Rivet invokes `deploy/activate.sh`, `deploy/verify.sh` and `deploy/rollback.sh`. The artifact cache holds `<bare-sha256>.tar.gz`. The release root must be a dedicated application directory. The operator's static server follows its `current` symlink and preserves older hashed assets for existing clients. Admission verifies the full cached digest before bounded decompression and member extraction under private staging on that filesystem. An atomic sibling-pointer replacement selects an immutable digest directory; live HTTP verification checks identity and every served artifact byte at the configured URL subpath. Only live success writes protected rollback eligibility. Rollback selects a previously verified retained artifact and repeats live HTTP checks. A failed candidate restores and reverifies the prior verified pointer. Successful verification prints only `rivet.runtime.v1` JSON.
+
+If the private configuration supplies `sshTarget`, the transport verifies the artifact locally before sending bounded framed data over SSH with strict host checking, batch mode and agent forwarding disabled. The destination checks the digest again and runs the same policy. Enrollment, source approval, real deployment and rollback are operator responsibilities. This worktree's tests use only temporary local roots and loopback HTTP; they do not contact an enrolled server.
+
+The exact-source release gate is `.temper/release-criteria.json` plus `.temper/target.yaml`: the managed target builds this static site and `orbit-route` clicks the clear comparison instant before asserting instant 3 and 100% light. Local browser success is not a native Temper receipt. Rivet must retain that same-project `release` profile result for the exact submitted source SHA before protected publication.
