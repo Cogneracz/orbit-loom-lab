@@ -108,6 +108,8 @@ def _retained(root, context, require_verified=False):
         raise ValueError("retained site directory changed")
     if any(path.is_symlink() for path in entries):
         raise ValueError("retained release contains a link")
+    if any(not path.is_dir() and not path.is_file() for path in entries):
+        raise ValueError("retained site contains an unsupported entry")
     directories = sorted(path.relative_to(directory / "site").as_posix() for path in entries if path.is_dir())
     if stored.get("directories") != directories or any(path.stat().st_mode & 0o777 != 0o500 for path in entries if path.is_dir()):
         raise ValueError("retained directory changed")

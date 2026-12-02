@@ -2,7 +2,14 @@
 
 from http.server import BaseHTTPRequestHandler
 import mimetypes
+import os
+from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import unquote
+
+from deploy import release
+from deploy.context import load_context, load_settings
+from deploy.release import run
 
 
 class SiteHandler(BaseHTTPRequestHandler):
@@ -55,3 +62,36 @@ class SiteHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         pass
+
+
+def assert_retained_fifo_refused(self, action, environ, path, current):
+    context = load_context(environ)
+    records = {record.name: record.read_bytes() for record in (self.root / ".verified").iterdir()}
+    original_mode = path.parent.stat().st_mode & 0o777
+    saved = path.with_name(path.name + ".saved")
+    path.parent.chmod(0o700)
+    path.rename(saved)
+    os.mkfifo(path)
+    read_text = Path.read_text
+    hash_file = release.sha256_file
+
+    def guarded_read(file, *args, **kwargs):
+        if file == path:
+            raise AssertionError("attempted to read a FIFO")
+        return read_text(file, *args, **kwargs)
+
+    def guarded_hash(file):
+        if file == path:
+            raise AssertionError("attempted to hash a FIFO")
+        return hash_file(file)
+
+    try:
+        with patch.object(Path, "read_text", guarded_read), patch("deploy.release.sha256_file", guarded_hash):
+            with self.assertRaisesRegex(ValueError, "non-regular file"):
+                run(action, context, load_settings(context, environ))
+        self.assertEqual((self.root / "current").readlink().parts[1], current)
+        self.assertEqual({record.name: record.read_bytes() for record in (self.root / ".verified").iterdir()}, records)
+    finally:
+        path.unlink()
+        saved.rename(path)
+        path.parent.chmod(original_mode)

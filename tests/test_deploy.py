@@ -14,7 +14,7 @@ from unittest.mock import patch
 from deploy.archive import package_site
 from deploy.context import load_context, load_settings
 from deploy.release import run
-from tests.deploy_fixture import SiteHandler
+from tests.deploy_fixture import SiteHandler, assert_retained_fifo_refused
 
 
 class DeployTests(unittest.TestCase):
@@ -72,46 +72,13 @@ class DeployTests(unittest.TestCase):
         run("activate", second, load_settings(second, second_env))
         return first_env, second_digest
 
-    def assert_retained_fifo_refused(self, action, environ, path, current):
-        from deploy import release
-        context = load_context(environ)
-        records = {record.name: record.read_bytes() for record in (self.root / ".verified").iterdir()}
-        original_mode = path.parent.stat().st_mode & 0o777
-        saved = path.with_name(path.name + ".saved")
-        path.parent.chmod(0o700)
-        path.rename(saved)
-        os.mkfifo(path)
-        read_text = Path.read_text
-        hash_file = release.sha256_file
-
-        def guarded_read(file, *args, **kwargs):
-            if file == path:
-                raise AssertionError("attempted to read a FIFO")
-            return read_text(file, *args, **kwargs)
-
-        def guarded_hash(file):
-            if file == path:
-                raise AssertionError("attempted to hash a FIFO")
-            return hash_file(file)
-
-        try:
-            with patch.object(Path, "read_text", guarded_read), patch("deploy.release.sha256_file", guarded_hash):
-                with self.assertRaisesRegex(ValueError, "non-regular file"):
-                    run(action, context, load_settings(context, environ))
-            self.assertEqual((self.root / "current").readlink().parts[1], current)
-            self.assertEqual({record.name: record.read_bytes() for record in (self.root / ".verified").iterdir()}, records)
-        finally:
-            path.unlink()
-            saved.rename(path)
-            path.parent.chmod(original_mode)
-
     def test_activation_refuses_retained_fifo_controls(self):
         _, current = self.verified_pair()
         candidate_env, candidate_digest = self.identity("c" * 40)
         retained = self.root / "releases" / current
         for name in ("artifact.tar.gz", "inventory.json", "site/release.json"):
             with self.subTest(name=name):
-                self.assert_retained_fifo_refused("activate", candidate_env, retained / name, current)
+                assert_retained_fifo_refused(self, "activate", candidate_env, retained / name, current)
                 self.assertFalse((self.root / ".verified" / (candidate_digest + ".json")).exists())
 
     def test_rollback_refuses_retained_fifo_controls(self):
@@ -119,7 +86,7 @@ class DeployTests(unittest.TestCase):
         retained = self.root / "releases" / load_context(first_env).digest
         for name in ("artifact.tar.gz", "inventory.json", "site/release.json"):
             with self.subTest(name=name):
-                self.assert_retained_fifo_refused("rollback", first_env, retained / name, current)
+                assert_retained_fifo_refused(self, "rollback", first_env, retained / name, current)
 
     # Covers REQ-014, REQ-015, REQ-017, REQ-018, REQ-019.
     def test_qa_contract_and_verified_A_B_A_rollback(self):
@@ -203,6 +170,21 @@ class DeployTests(unittest.TestCase):
                     path.chmod(0o600)
                     path.write_bytes(original)
                     path.chmod(0o400)
+        site = directory / "site"
+        records = {record.name: record.read_bytes() for record in (self.root / ".verified").iterdir()}
+        site.chmod(0o700)
+        added = site / "untracked"
+        os.mkfifo(added)
+        site.chmod(0o500)
+        try:
+            with self.assertRaisesRegex(ValueError, "unsupported entry"):
+                run("rollback", target, load_settings(target, first_env))
+            self.assertEqual((self.root / "current").readlink().parts[1], current)
+            self.assertEqual({record.name: record.read_bytes() for record in (self.root / ".verified").iterdir()}, records)
+        finally:
+            site.chmod(0o700)
+            added.unlink()
+            site.chmod(0o500)
 
     # Covers REQ-019: failed rollback emits no healthy result and reverifies its predecessor.
     def test_failed_rollback_restores_and_reverifies_current(self):
