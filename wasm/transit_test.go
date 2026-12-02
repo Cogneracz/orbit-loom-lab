@@ -74,6 +74,28 @@ func TestUnionFixturesAgainstAnalyticArea(t *testing.T) {
 	}
 }
 
+// Covers REQ-005, AC-006. Three equal unit disks form an equilateral triangle.
+func TestTripleDiskCoverageAgainstAnalyticArea(t *testing.T) {
+	cases := []struct {
+		name          string
+		first, second Orbit
+		light         float64
+	}{
+		{"shared overlap clipped by star", Orbit{2, 12, 0, 0, 1}, Orbit{1, 12, 0, 1, 1}, 100 * (1.0/6 + math.Sqrt(3)/(2*math.Pi))},
+		{"pairwise overlap outside star", Orbit{3.6, 12, 0, 0, 1}, Orbit{1.8, 12, 0, 1.8, 1}, 100 * (1 - 2*overlap(1, 1, 1.8)/math.Pi)},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			for _, orbits := range [][]Orbit{{item.first, item.second}, {item.second, item.first}} {
+				scene, err := Compute(Request{Time: 1, Orbits: orbits})
+				if err != nil || math.Abs(scene.Light-item.light) > 0.001 {
+					t.Fatalf("got %v, want %v: %v", scene.Light, item.light, err)
+				}
+			}
+		})
+	}
+}
+
 // Covers REQ-005, AC-006.
 func TestBehindAndTangentAreClear(t *testing.T) {
 	orbit := Orbit{Axis: 3, Period: 12, Epoch: 0, Impact: 0, Radius: 0.2}

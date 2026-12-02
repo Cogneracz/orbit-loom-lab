@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 import re
-from urllib.parse import urljoin
+from urllib.parse import quote
 from urllib.error import HTTPError
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
@@ -40,7 +40,7 @@ def verify_http(settings, context, site, inventory):
     token = "?verify=" + context.digest
 
     def get(name, limit):
-        return _read(urljoin(base, name) + token, limit)
+        return _read(base + quote(name, safe="/") + token, limit)
 
     identity_bytes, identity_type = get("release.json", 4096)
     if identity_type != "application/json" or json.loads(identity_bytes) != expected:

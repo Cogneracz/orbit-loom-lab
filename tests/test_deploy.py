@@ -10,6 +10,7 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from urllib.parse import unquote
 
 from deploy.archive import package_site
 from deploy.context import load_context, load_settings
@@ -24,7 +25,7 @@ class SiteHandler(BaseHTTPRequestHandler):
     redirect_file = None
 
     def do_GET(self):
-        path = self.path.split("?", 1)[0]
+        path = unquote(self.path.split("?", 1)[0])
         if not path.startswith("/exhibit/orbit/"):
             self.send_error(404)
             return
@@ -76,7 +77,7 @@ class DeployTests(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.url = f"http://127.0.0.1:{self.server.server_port}/exhibit/orbit/"
 
-    def identity(self, revision):
+    def identity(self, revision, extra_name=None):
         site = self.base / ("site-" + revision[0])
         (site / "assets").mkdir(parents=True)
         (site / "index.html").write_text('<script src="./assets/app.js"></script>')
@@ -84,6 +85,8 @@ class DeployTests(unittest.TestCase):
         (site / "source.json").write_text(json.dumps({"sourceRevision": revision}))
         (site / "wasm_exec.js").write_bytes(b"runtime")
         (site / "transit.wasm").write_bytes(b"wasm")
+        if extra_name:
+            (site / extra_name).write_bytes(b"extra")
         temporary = self.base / (revision + ".tar.gz")
         digest = package_site(site, temporary)
         temporary.rename(self.cache / (digest + ".tar.gz"))
@@ -117,6 +120,13 @@ class DeployTests(unittest.TestCase):
         self.assertEqual((self.root / "current").readlink().as_posix(), f"releases/{second_digest}/site")
         self.assertTrue(run("rollback", first, settings)["healthy"])
         self.assertEqual((self.root / "current").readlink().as_posix(), f"releases/{first_digest}/site")
+
+    # Covers REQ-018: admitted filenames cannot redirect HTTP verification away from the public subpath.
+    def test_colon_filename_stays_within_application_url(self):
+        environ, digest = self.identity("7" * 40, "https:extra.js")
+        context = load_context(environ)
+        self.assertTrue(run("activate", context, load_settings(context, environ))["healthy"])
+        self.assertEqual((self.root / "current").readlink().parts[1], digest)
 
     # Covers REQ-015.
     def test_private_configuration_and_unsafe_identity(self):

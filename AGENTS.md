@@ -11,5 +11,6 @@ Forge researched these design decisions and stored them under `docs/research/`. 
 - [Canonical URL state and accessible instant selection](docs/research/canonical-url-state-and-accessible-instant-selection.md) — researched 2026-12-02 for #2 — active
 - [Deterministic archives and verified atomic release activation](docs/research/deterministic-archives-and-verified-atomic-release.md) — researched 2026-12-02 for #2 — active
 - [Deterministic stellar disk coverage in Go WebAssembly](docs/research/deterministic-stellar-disk-coverage-in-go-webassembly.md) — researched 2026-12-02 for #2 — active
+- [Independent analytic verification of stellar disk coverage](docs/research/independent-analytic-verification-of-stellar-disk-coverage.md) — researched 2026-12-02 for #2 — active
 
 <!-- forge:research-index:end -->
